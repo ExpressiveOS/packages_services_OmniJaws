@@ -36,7 +36,7 @@
     <style name="AlertDialogTheme" parent="Theme.Material3.DayNight.Dialog.Alert">
         <item name="colorAccent">?attr/colorPrimary</item>
         <item name="colorPrimary">@color/colorPrimary</item>
-        <item name="dialogCornerRadius">8dp</item>
+        <item name="dialogCornerRadius">28dp</item>
     </style>
 
     <style name="Theme.Activity" parent="Theme.Material3.DayNight.NoActionBar" >

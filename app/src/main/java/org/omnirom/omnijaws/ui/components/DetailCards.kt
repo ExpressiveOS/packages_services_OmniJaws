@@ -13,6 +13,8 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package org.omnirom.omnijaws.ui.components
 
 import androidx.compose.foundation.Canvas
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Air
 import androidx.compose.material.icons.outlined.Compress
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.WbTwilight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,9 +60,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.text.format.DateFormat
+import com.android.axion.compose.preferences.PreferenceTokens
+import com.android.axion.compose.theme.withTabularNums
 import com.android.internal.util.android.OmniJawsClient
 import org.omnirom.omnijaws.R
 import java.text.SimpleDateFormat
@@ -150,9 +155,10 @@ private fun DetailCard(
     Card(
         modifier = modifier.heightIn(min = 160.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceBright
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
-        shape = MaterialTheme.shapes.extraLarge
+        shape = RoundedCornerShape(PreferenceTokens.CornerRadiusOuter),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
             modifier = Modifier
@@ -165,12 +171,12 @@ private fun DetailCard(
                     imageVector = icon,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMediumEmphasized,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
@@ -201,8 +207,7 @@ private fun FeelsLikeCard(
     ) {
         Text(
             text = "${feelsLike.roundToInt()}$tempUnits",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.headlineLargeEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1
         )
@@ -241,7 +246,7 @@ private fun FeelsLikeBar(
         Color(0xFFEF5350)  // hot
     )
     val markerColor = MaterialTheme.colorScheme.onSurface
-    val markerCore = MaterialTheme.colorScheme.surfaceBright
+    val markerCore = MaterialTheme.colorScheme.surfaceContainerLow
     val f = feelsFraction.coerceIn(0f, 1f)
 
     Canvas(modifier = modifier) {
@@ -282,8 +287,7 @@ private fun UvIndexCard(uvi: Float, modifier: Modifier) {
     ) {
         Text(
             text = "${uvi.roundToInt()}",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.headlineLargeEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
@@ -363,7 +367,7 @@ private fun ScaleBar(
     modifier: Modifier
 ) {
     val markerColor = MaterialTheme.colorScheme.onSurface
-    val markerCore = MaterialTheme.colorScheme.surfaceBright
+    val markerCore = MaterialTheme.colorScheme.surfaceContainerLow
     val f = fraction.coerceIn(0f, 1f)
     Canvas(modifier = modifier) {
         val y = size.height / 2
@@ -398,8 +402,7 @@ private fun HumidityCard(humidity: String?, modifier: Modifier) {
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.headlineLargeEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1
         )
@@ -429,8 +432,7 @@ private fun WindCard(
     ) {
         Text(
             text = "${speed ?: ""} $windUnits".trim(),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.headlineSmallEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1
         )
@@ -526,8 +528,7 @@ private fun PressureCard(pressure: Float, modifier: Modifier) {
     ) {
         Text(
             text = "${pressure.roundToInt()}",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.headlineLargeEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
@@ -575,8 +576,7 @@ private fun VisibilityCard(visibility: Float, isMetric: Boolean, modifier: Modif
     ) {
         Text(
             text = String.format(Locale.getDefault(), "%.1f", visibility),
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.headlineLargeEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1
         )
@@ -636,12 +636,12 @@ private fun SunriseSunsetCard(sunrise: Long, sunset: Long, modifier: Modifier) {
         ) {
             Text(
                 text = sunriseTime,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.withTabularNums(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
                 text = sunsetTime,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.withTabularNums(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -760,8 +760,7 @@ private fun DewPointCard(dewPoint: Float, tempUnits: String, modifier: Modifier)
     ) {
         Text(
             text = "${dewPoint.roundToInt()}$tempUnits",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.headlineLargeEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1
         )

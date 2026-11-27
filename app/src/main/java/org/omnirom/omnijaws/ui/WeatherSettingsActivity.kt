@@ -1,5 +1,5 @@
 /*
- * Copyright 2025 AxionOS Project
+ * Copyright 2025-2026 AxionOS Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -33,19 +33,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import com.android.internal.util.android.OmniJawsClient
 import com.android.axion.compose.theme.AxionTheme
+import com.android.internal.util.android.OmniJawsClient
 
 class WeatherSettingsActivity : ComponentActivity(), OmniJawsClient.OmniJawsObserver {
 
     private val viewModel: SettingsViewModel by viewModels()
 
     private val locationPickerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
+        ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (result.resultCode == RESULT_OK) {
             val data = result.data ?: return@registerForActivityResult
-            val name = data.getStringExtra(LocationPickerActivity.DATA_LOCATION_NAME) ?: return@registerForActivityResult
+            val name = data.getStringExtra(LocationPickerActivity.DATA_LOCATION_NAME)
+                ?: return@registerForActivityResult
             val lat = data.getDoubleExtra(LocationPickerActivity.DATA_LOCATION_LAT, 0.0)
             val lon = data.getDoubleExtra(LocationPickerActivity.DATA_LOCATION_LON, 0.0)
             viewModel.setLocationResult(name, lat, lon)
@@ -53,15 +54,15 @@ class WeatherSettingsActivity : ComponentActivity(), OmniJawsClient.OmniJawsObse
     }
 
     private val permissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
+        ActivityResultContracts.RequestMultiplePermissions(),
     ) { permissions ->
         val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-                permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         viewModel.onPermissionResult(granted)
     }
 
     private val backgroundPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
+        ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (!granted &&
             !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
@@ -78,7 +79,7 @@ class WeatherSettingsActivity : ComponentActivity(), OmniJawsClient.OmniJawsObse
             AxionTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.surfaceContainer
+                    color = MaterialTheme.colorScheme.surface,
                 ) {
                     val state by viewModel.uiState.collectAsState()
                     WeatherSettingsScreen(
@@ -95,8 +96,11 @@ class WeatherSettingsActivity : ComponentActivity(), OmniJawsClient.OmniJawsObse
                         },
                         onLocationPickerClick = {
                             locationPickerLauncher.launch(
-                                Intent(this, LocationPickerActivity::class.java)
+                                Intent(this, LocationPickerActivity::class.java),
                             )
+                        },
+                        onCustomLocationSelected = { name, lat, lon ->
+                            viewModel.setLocationResult(name, lat, lon)
                         },
                         onIconPackChanged = { viewModel.setIconPack(it) },
                         onIconThemeChanged = { viewModel.setIconTheme(it) },
@@ -106,9 +110,10 @@ class WeatherSettingsActivity : ComponentActivity(), OmniJawsClient.OmniJawsObse
                         onRequestLocationPermission = { requestLocationPermissionIfNeeded() },
                         onRequestBackgroundLocationPermission = {
                             backgroundPermissionLauncher.launch(
-                                Manifest.permission.ACCESS_BACKGROUND_LOCATION
+                                Manifest.permission.ACCESS_BACKGROUND_LOCATION,
                             )
-                        }
+                        },
+                        getConditionIcon = { viewModel.getConditionIcon(it) },
                     )
                 }
             }
@@ -139,8 +144,8 @@ class WeatherSettingsActivity : ComponentActivity(), OmniJawsClient.OmniJawsObse
             permissionLauncher.launch(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ),
             )
         }
     }
@@ -150,8 +155,8 @@ class WeatherSettingsActivity : ComponentActivity(), OmniJawsClient.OmniJawsObse
             startActivity(
                 Intent(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", packageName, null)
-                )
+                    Uri.fromParts("package", packageName, null),
+                ),
             )
         }.onFailure { Log.w("WeatherSettings", "App details settings not available", it) }
     }

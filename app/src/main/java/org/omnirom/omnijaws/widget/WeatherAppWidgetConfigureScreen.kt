@@ -2,20 +2,25 @@
  * SPDX-FileCopyrightText: crDroid Android Project
  * SPDX-License-Identifier: Apache-2.0
  */
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package org.omnirom.omnijaws.widget
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -23,12 +28,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-
+import com.android.axion.compose.expressive.ExpressiveMorphButton
 import com.android.axion.compose.preferences.ClickablePreference
 import com.android.axion.compose.preferences.ListPreference
 import com.android.axion.compose.preferences.PreferenceGroup
 import com.android.axion.compose.scaffold.AxionScaffold
-
 import org.omnirom.omnijaws.R
 
 @Composable
@@ -39,11 +43,12 @@ fun WeatherAppWidgetConfigureScreen(
     onIconThemeChanged: (String) -> Unit,
     onOpenWeatherSettings: () -> Unit,
     onConfirm: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
 ) {
     AxionScaffold(
         title = stringResource(R.string.omnijaws_weather_widget),
-        onBackClick = onCancel
+        onBackClick = onCancel,
+        containerColor = MaterialTheme.colorScheme.surface,
     ) { padding ->
         val colorValues = stringArrayResource(R.array.color_theme_values)
         val colorEntries = stringArrayResource(R.array.color_theme_entries)
@@ -62,7 +67,7 @@ fun WeatherAppWidgetConfigureScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             PreferenceGroup(title = stringResource(R.string.omnijaws_category_appearance)) {
                 item {
@@ -71,7 +76,7 @@ fun WeatherAppWidgetConfigureScreen(
                         summary = labelFor(colorOptions, state.colorTheme),
                         options = colorOptions,
                         value = state.colorTheme,
-                        onValueChange = onColorThemeChanged
+                        onValueChange = onColorThemeChanged,
                     )
                 }
                 item {
@@ -80,7 +85,7 @@ fun WeatherAppWidgetConfigureScreen(
                         summary = labelFor(bgOptions, state.bgTransparency),
                         options = bgOptions,
                         value = state.bgTransparency,
-                        onValueChange = onBgTransparencyChanged
+                        onValueChange = onBgTransparencyChanged,
                     )
                 }
                 if (state.showIconTheme) {
@@ -90,7 +95,7 @@ fun WeatherAppWidgetConfigureScreen(
                             summary = labelFor(iconOptions, state.iconTheme),
                             options = iconOptions,
                             value = state.iconTheme,
-                            onValueChange = onIconThemeChanged
+                            onValueChange = onIconThemeChanged,
                         )
                     }
                 }
@@ -101,19 +106,31 @@ fun WeatherAppWidgetConfigureScreen(
                     ClickablePreference(
                         title = stringResource(R.string.omnijaws_weather_config_title),
                         icon = Icons.Outlined.Tune,
-                        onClick = onOpenWeatherSettings
+                        onClick = onOpenWeatherSettings,
                     )
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onCancel) {
-                    Text(stringResource(android.R.string.cancel))
+                OutlinedButton(
+                    onClick = onCancel,
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    Text(
+                        text = stringResource(android.R.string.cancel),
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                    )
                 }
-                Button(onClick = onConfirm) {
+                ExpressiveMorphButton(
+                    onClick = onConfirm,
+                    selected = true,
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                ) {
                     Text(stringResource(android.R.string.ok))
                 }
             }

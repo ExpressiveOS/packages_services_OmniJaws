@@ -1,5 +1,5 @@
 /*
- * Copyright 2025 AxionOS Project
+ * Copyright 2025-2026 AxionOS Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -13,8 +13,12 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package org.omnirom.omnijaws.ui.components
 
+import android.graphics.drawable.Drawable
+import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
@@ -28,8 +32,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,14 +51,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import android.graphics.drawable.Drawable
-import android.text.format.DateFormat
+import com.android.axion.compose.preferences.PreferenceTokens
+import com.android.axion.compose.theme.withTabularNums
 import com.android.internal.util.android.OmniJawsClient
-import org.omnirom.omnijaws.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
+import org.omnirom.omnijaws.R
 
 private val ITEM_WIDTH = 64.dp
 private val ITEM_SPACING = 4.dp
@@ -67,7 +73,7 @@ fun HourlyForecastCard(
     tempUnits: String,
     iconPack: String,
     iconTheme: Int,
-    getConditionIcon: (Int) -> Drawable?
+    getConditionIcon: (Int) -> Drawable?,
 ) {
     val items = remember(hourlyForecasts) { hourlyForecasts.take(MAX_HOURS) }
     if (items.isEmpty()) return
@@ -87,16 +93,17 @@ fun HourlyForecastCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceBright
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
-        shape = MaterialTheme.shapes.extraLarge
+        shape = RoundedCornerShape(PreferenceTokens.CornerRadiusOuter),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Column(modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)) {
+        Column(modifier = Modifier.padding(top = 16.dp, bottom = 12.dp)) {
             Text(
                 text = stringResource(R.string.omnijaws_forecast_card_hourly_title),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 20.dp)
+                modifier = Modifier.padding(horizontal = 20.dp),
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -107,7 +114,7 @@ fun HourlyForecastCard(
             Column(
                 modifier = Modifier
                     .horizontalScroll(scrollState)
-                    .padding(horizontal = ROW_HORIZONTAL_PADDING)
+                    .padding(horizontal = ROW_HORIZONTAL_PADDING),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(ITEM_SPACING)) {
                     items.forEach { hourly ->
@@ -119,7 +126,7 @@ fun HourlyForecastCard(
                             getConditionIcon = getConditionIcon,
                             hourFormat = hourFormat,
                             nowLabel = nowLabel,
-                            currentHourStart = currentHourStart
+                            currentHourStart = currentHourStart,
                         )
                     }
                 }
@@ -130,7 +137,7 @@ fun HourlyForecastCard(
                         temps = items.map { it.temperature },
                         modifier = Modifier
                             .width(contentWidth)
-                            .height(48.dp)
+                            .height(48.dp),
                     )
                 }
             }
@@ -147,13 +154,13 @@ private fun HourlyItem(
     getConditionIcon: (Int) -> Drawable?,
     hourFormat: SimpleDateFormat,
     nowLabel: String,
-    currentHourStart: Long
+    currentHourStart: Long,
 ) {
     val timeText = remember(hourly.timestamp, hourFormat, currentHourStart) {
         when {
             hourly.timestamp <= 0L -> nowLabel
             hourly.timestamp < currentHourStart + ONE_HOUR_MS &&
-                    hourly.timestamp >= currentHourStart -> nowLabel
+                hourly.timestamp >= currentHourStart -> nowLabel
             else -> hourFormat.format(Date(hourly.timestamp))
         }
     }
@@ -168,12 +175,12 @@ private fun HourlyItem(
         modifier = Modifier
             .width(ITEM_WIDTH)
             .padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
             text = tempText,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface
+            style = MaterialTheme.typography.bodyLargeEmphasized.withTabularNums(),
+            color = MaterialTheme.colorScheme.onSurface,
         )
         Spacer(modifier = Modifier.height(4.dp))
         if (icon != null) {
@@ -183,9 +190,9 @@ private fun HourlyItem(
                     hourly.condition?.takeIf { it.isNotBlank() },
                     if (hourly.temperature.isFinite()) {
                         "${hourly.temperature.roundToInt()}$tempUnits"
-                    } else null
+                    } else null,
                 ).joinToString(", ").ifEmpty { null },
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(28.dp),
             )
         } else {
             Spacer(modifier = Modifier.size(28.dp))
@@ -193,9 +200,9 @@ private fun HourlyItem(
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = timeText,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
+            maxLines = 1,
         )
     }
 }
@@ -203,7 +210,7 @@ private fun HourlyItem(
 @Composable
 private fun TemperatureGraph(
     temps: List<Float>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val lineColor = MaterialTheme.colorScheme.primary
     val density = LocalDensity.current
@@ -230,7 +237,7 @@ private fun TemperatureGraph(
         drawPath(
             path = path,
             color = lineColor,
-            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
         )
     }
 }

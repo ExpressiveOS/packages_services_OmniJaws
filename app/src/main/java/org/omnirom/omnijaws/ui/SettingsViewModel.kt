@@ -1,5 +1,5 @@
 /*
- * Copyright 2025 AxionOS Project
+ * Copyright 2025-2026 AxionOS Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -19,6 +19,7 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.android.internal.util.android.OmniJawsClient
@@ -34,9 +35,9 @@ import kotlinx.coroutines.withContext
 import org.omnirom.omnijaws.Config
 import org.omnirom.omnijaws.WeatherContentProvider
 import org.omnirom.omnijaws.WeatherUpdateService
-import org.omnirom.omnijaws.widget.WeatherAppWidgetProvider
-import org.omnirom.omnijaws.icon.IconProvider
 import org.omnirom.omnijaws.icon.IconPack
+import org.omnirom.omnijaws.icon.IconProvider
+import org.omnirom.omnijaws.widget.WeatherAppWidgetProvider
 
 data class IconPackItem(val label: String, val value: String)
 
@@ -57,7 +58,8 @@ data class SettingsUiState(
     val isUpdating: Boolean = false,
     val iconPacks: List<IconPackItem> = emptyList(),
     val hasLocationPermission: Boolean = false,
-    val hasBackgroundLocationPermission: Boolean = false
+    val hasBackgroundLocationPermission: Boolean = false,
+    val weatherInfo: OmniJawsClient.WeatherInfo? = null,
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -73,6 +75,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val state = withContext(Dispatchers.IO) {
                 val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx)
+                val (info, lastUpdate) = queryWeatherSnapshot()
                 SettingsUiState(
                     enabled = Config.isEnabled(ctx),
                     provider = prefs.getString(Config.PREF_KEY_PROVIDER, "1") ?: "1",
@@ -86,11 +89,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     owmKey = Config.getOwmKey(ctx) ?: "",
                     pirateWeatherKey = Config.getPirateWeatherKey(ctx) ?: "",
                     visualCrossingKey = Config.getVisualCrossingKey(ctx) ?: "",
-                    lastUpdateTime = queryLastUpdate(),
+                    lastUpdateTime = lastUpdate,
                     isUpdating = _uiState.value.isUpdating,
                     iconPacks = loadIconPacks(),
                     hasLocationPermission = hasLocationPermission(),
-                    hasBackgroundLocationPermission = hasBackgroundLocationPermission()
+                    hasBackgroundLocationPermission = hasBackgroundLocationPermission(),
+                    weatherInfo = info,
                 )
             }
             _uiState.value = state
@@ -99,10 +103,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setEnabled(enabled: Boolean) {
         Config.setEnabled(ctx, enabled)
-        _uiState.value = _uiState.value.copy(enabled = enabled)
+        _uiState.value = _uiState.value.copy(
+            enabled = enabled,
+            weatherInfo = if (enabled) _uiState.value.weatherInfo else null,
+        )
         if (enabled) {
             WeatherUpdateService.scheduleUpdatePeriodic(ctx)
+            forceUpdate()
         } else {
+            updateTimeoutJob?.cancel()
+            _uiState.update { it.copy(isUpdating = false) }
             WeatherUpdateService.cancelAllUpdate(ctx)
             WeatherAppWidgetProvider.disableAllWidgets(ctx)
             WeatherUpdateService.disabledCall(ctx)
@@ -115,7 +125,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         WeatherUpdateService.ensureDataSourceRecorded(ctx)
         prefs.edit().putString(Config.PREF_KEY_PROVIDER, value).commit()
         _uiState.value = _uiState.value.copy(provider = value)
-        scheduleUpdate()
+        forceUpdate()
     }
 
     fun setUnits(value: String) {
@@ -123,7 +133,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         prefs.edit().putString(Config.PREF_KEY_UNITS, value).apply()
         _uiState.value = _uiState.value.copy(units = value)
         WeatherContentProvider.notifySettingsChanged(ctx)
-        scheduleUpdate()
+        forceUpdate()
     }
 
     fun setUpdateInterval(value: String) {
@@ -138,7 +148,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx)
         prefs.edit().putBoolean(Config.PREF_KEY_CUSTOM_LOCATION, enabled).apply()
         _uiState.value = _uiState.value.copy(customLocation = enabled)
-        scheduleUpdate()
+        if (!enabled || _uiState.value.locationName.isNotEmpty()) {
+            forceUpdate()
+        }
     }
 
     fun setLocationResult(name: String, lat: Double, lon: Double) {
@@ -147,14 +159,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         Config.setLocationId(ctx, locationId)
         Config.setLocationName(ctx, name)
         _uiState.value = _uiState.value.copy(locationName = name)
-        scheduleUpdate()
+        forceUpdate()
     }
 
     fun setIconPack(value: String) {
         Config.setIconPack(ctx, value)
         _uiState.value = _uiState.value.copy(
             iconPack = value,
-            iconPackSupportsTheming = IconPack.supportsThemes(ctx)
+            iconPackSupportsTheming = IconPack.supportsThemes(ctx),
         )
         scheduleUpdate()
     }
@@ -169,29 +181,29 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx)
         prefs.edit().putString(Config.PREF_KEY_OWM_KEY, value).apply()
         _uiState.value = _uiState.value.copy(owmKey = value)
-        scheduleUpdate()
+        forceUpdate()
     }
 
     fun setPirateWeatherKey(value: String) {
         val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx)
         prefs.edit().putString(Config.PREF_KEY_PIRATE_WEATHER_KEY, value).apply()
         _uiState.value = _uiState.value.copy(pirateWeatherKey = value)
-        scheduleUpdate()
+        forceUpdate()
     }
 
     fun setVisualCrossingKey(value: String) {
         val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx)
         prefs.edit().putString(Config.PREF_KEY_VISUAL_CROSSING_KEY, value).apply()
         _uiState.value = _uiState.value.copy(visualCrossingKey = value)
-        scheduleUpdate()
+        forceUpdate()
     }
 
     fun onPermissionResult(granted: Boolean) {
         _uiState.value = _uiState.value.copy(
             hasLocationPermission = granted,
-            hasBackgroundLocationPermission = hasBackgroundLocationPermission()
+            hasBackgroundLocationPermission = hasBackgroundLocationPermission(),
         )
-        if (granted && !_uiState.value.customLocation) scheduleUpdate()
+        if (granted && !_uiState.value.customLocation) forceUpdate()
     }
 
     fun onBackgroundPermissionResult() {
@@ -201,7 +213,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun forceUpdate() {
-        if (_uiState.value.isUpdating) return
+        if (!_uiState.value.enabled) return
         _uiState.update { it.copy(isUpdating = true) }
         scheduleUpdate()
         updateTimeoutJob?.cancel()
@@ -214,27 +226,39 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun refreshUpdateStatus() {
         updateTimeoutJob?.cancel()
         viewModelScope.launch {
-            val last = withContext(Dispatchers.IO) { queryLastUpdate() }
-            _uiState.update { it.copy(lastUpdateTime = last, isUpdating = false) }
+            val (info, last) = withContext(Dispatchers.IO) { queryWeatherSnapshot() }
+            _uiState.update {
+                it.copy(
+                    weatherInfo = info,
+                    lastUpdateTime = last,
+                    isUpdating = false,
+                )
+            }
         }
+    }
+
+    fun getConditionIcon(conditionCode: Int): Drawable? {
+        if (conditionCode < 0) return null
+        return IconProvider.getConditionDrawable(ctx, conditionCode)
     }
 
     private fun hasLocationPermission(): Boolean {
         return ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-                ctx.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            ctx.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun hasBackgroundLocationPermission(): Boolean =
         ctx.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED
+            PackageManager.PERMISSION_GRANTED
 
     private fun scheduleUpdate() {
         WeatherUpdateService.scheduleUpdateNow(ctx)
     }
 
-    private fun queryLastUpdate(): String {
+    private fun queryWeatherSnapshot(): Pair<OmniJawsClient.WeatherInfo?, String> {
         OmniJawsClient.get().queryWeather(ctx)
-        return OmniJawsClient.get().getWeatherInfo()?.getLastUpdateTime() ?: ""
+        val info = OmniJawsClient.get().getWeatherInfo()
+        return info to (info?.getLastUpdateTime() ?: "")
     }
 
     private fun loadIconPacks(): List<IconPackItem> {

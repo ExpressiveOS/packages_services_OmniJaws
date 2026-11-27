@@ -1,5 +1,5 @@
 /*
- * Copyright 2025 AxionOS Project
+ * Copyright 2025-2026 AxionOS Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -13,14 +13,19 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package org.omnirom.omnijaws.ui.components
 
 import android.graphics.drawable.Drawable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,11 +37,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,17 +55,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.android.axion.compose.expressive.rememberExpressiveHaptics
+import com.android.axion.compose.expressive.rememberExpressiveReducedMotion
+import com.android.axion.compose.preferences.PreferenceTokens
+import com.android.axion.compose.theme.withTabularNums
 import com.android.internal.util.android.OmniJawsClient
-import org.omnirom.omnijaws.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import org.omnirom.omnijaws.R
 
 private const val DATE_PATTERN = "yyyy-MM-dd"
 
@@ -67,9 +80,11 @@ fun DailyForecastCard(
     currentTemp: String?,
     iconPack: String,
     iconTheme: Int,
-    getConditionIcon: (Int) -> Drawable?
+    getConditionIcon: (Int) -> Drawable?,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val reducedMotion = rememberExpressiveReducedMotion()
+    val haptics = rememberExpressiveHaptics()
 
     val validForecasts = remember(forecasts) { forecasts.filter { it.isValid() } }
     if (validForecasts.isEmpty()) return
@@ -78,7 +93,6 @@ fun DailyForecastCard(
         SimpleDateFormat(DATE_PATTERN, Locale.US).format(Date())
     }
 
-    // Rows that are always visible (first 3, or fewer if there isn't enough data)
     val collapsedCount = 3.coerceAtMost(validForecasts.size)
 
     val allLows = validForecasts.mapNotNull { it.low?.toFloatOrNull() }
@@ -90,21 +104,21 @@ fun DailyForecastCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceBright
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
-        shape = MaterialTheme.shapes.extraLarge
+        shape = RoundedCornerShape(PreferenceTokens.CornerRadiusOuter),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column(modifier = Modifier.padding(vertical = 16.dp)) {
             Text(
                 text = stringResource(R.string.omnijaws_forecast_card_title),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 20.dp)
+                modifier = Modifier.padding(horizontal = 20.dp),
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Always-visible rows
             validForecasts.take(collapsedCount).forEach { forecast ->
                 val isToday = forecast.date == todayKey
                 DailyForecastRow(
@@ -115,16 +129,11 @@ fun DailyForecastCard(
                     currentTemp = if (isToday) currentTempFloat else null,
                     iconPack = iconPack,
                     iconTheme = iconTheme,
-                    getConditionIcon = getConditionIcon
+                    getConditionIcon = getConditionIcon,
                 )
             }
 
-            // Remaining rows, revealed only when expanded
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically(),
-                exit = shrinkVertically()
-            ) {
+            val extraRows: @Composable () -> Unit = {
                 Column {
                     validForecasts.drop(collapsedCount).forEach { forecast ->
                         DailyForecastRow(
@@ -135,38 +144,77 @@ fun DailyForecastCard(
                             currentTemp = null,
                             iconPack = iconPack,
                             iconTheme = iconTheme,
-                            getConditionIcon = getConditionIcon
+                            getConditionIcon = getConditionIcon,
                         )
                     }
                 }
             }
 
-            if (validForecasts.size > collapsedCount) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { expanded = !expanded }
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+            if (reducedMotion) {
+                if (expanded) {
+                    extraRows()
+                }
+            } else {
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) +
+                        expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()),
+                    exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                        shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()),
                 ) {
-                    Text(
-                        text = if (expanded) {
-                            stringResource(R.string.omnijaws_forecast_show_less)
-                        } else {
-                            stringResource(R.string.omnijaws_forecast_show_more)
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Icon(
-                        imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
+                    extraRows()
                 }
             }
+
+            if (validForecasts.size > collapsedCount) {
+                BoxToggleRow(
+                    expanded = expanded,
+                    onToggle = {
+                        val next = !expanded
+                        haptics.performToggle(next)
+                        expanded = next
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxToggleRow(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = if (expanded) {
+                    stringResource(R.string.omnijaws_forecast_show_less)
+                } else {
+                    stringResource(R.string.omnijaws_forecast_show_more)
+                },
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }
@@ -180,7 +228,7 @@ private fun DailyForecastRow(
     currentTemp: Float?,
     iconPack: String,
     iconTheme: Int,
-    getConditionIcon: (Int) -> Drawable?
+    getConditionIcon: (Int) -> Drawable?,
 ) {
     val icon = remember(forecast.conditionCode, iconPack, iconTheme) {
         if (forecast.conditionCode < 0) null else getConditionIcon(forecast.conditionCode)
@@ -194,16 +242,19 @@ private fun DailyForecastRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = dayName,
-            style = MaterialTheme.typography.bodyLarge,
+            style = if (isToday) {
+                MaterialTheme.typography.bodyLargeEmphasized
+            } else {
+                MaterialTheme.typography.bodyLarge
+            },
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            // "Today" is wider than "Mon" - reserve room instead of clipping
-            modifier = Modifier.widthIn(min = 56.dp)
+            modifier = Modifier.widthIn(min = 56.dp),
         )
 
         Spacer(modifier = Modifier.width(8.dp))
@@ -212,7 +263,7 @@ private fun DailyForecastRow(
             Image(
                 painter = rememberDrawablePainter(icon),
                 contentDescription = forecast.condition,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(24.dp),
             )
         } else {
             Spacer(modifier = Modifier.size(24.dp))
@@ -222,11 +273,11 @@ private fun DailyForecastRow(
 
         Text(
             text = "${forecast.low}\u00b0",
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             textAlign = TextAlign.End,
-            modifier = Modifier.width(44.dp)
+            modifier = Modifier.width(44.dp),
         )
 
         TemperatureBar(
@@ -238,16 +289,16 @@ private fun DailyForecastRow(
             modifier = Modifier
                 .weight(1f)
                 .height(6.dp)
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = 8.dp),
         )
 
         Text(
             text = "${forecast.high}\u00b0",
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMediumEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             textAlign = TextAlign.End,
-            modifier = Modifier.width(44.dp)
+            modifier = Modifier.width(44.dp),
         )
     }
 }
@@ -259,14 +310,14 @@ private fun TemperatureBar(
     globalMin: Float,
     globalMax: Float,
     currentTemp: Float?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val range = (globalMax - globalMin).coerceAtLeast(1f)
     val startFraction = ((low - globalMin) / range).coerceIn(0f, 1f)
     val endFraction = ((high - globalMin) / range).coerceIn(0f, 1f)
     val primaryColor = MaterialTheme.colorScheme.primary
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-    val markerRing = MaterialTheme.colorScheme.surfaceBright
+    val markerRing = MaterialTheme.colorScheme.surfaceContainerLow
     val markerColor = MaterialTheme.colorScheme.onSurface
 
     Canvas(modifier = modifier) {
@@ -278,7 +329,7 @@ private fun TemperatureBar(
             start = Offset(radius, size.height / 2),
             end = Offset(size.width - radius, size.height / 2),
             strokeWidth = size.height,
-            cap = StrokeCap.Round
+            cap = StrokeCap.Round,
         )
 
         val barStart = radius + usable * startFraction
@@ -288,7 +339,7 @@ private fun TemperatureBar(
             start = Offset(barStart, size.height / 2),
             end = Offset(barEnd, size.height / 2),
             strokeWidth = size.height,
-            cap = StrokeCap.Round
+            cap = StrokeCap.Round,
         )
 
         if (currentTemp != null && currentTemp.isFinite()) {
@@ -297,12 +348,12 @@ private fun TemperatureBar(
             drawCircle(
                 color = markerRing,
                 radius = radius,
-                center = Offset(cx, size.height / 2)
+                center = Offset(cx, size.height / 2),
             )
             drawCircle(
                 color = markerColor,
                 radius = radius * 0.6f,
-                center = Offset(cx, size.height / 2)
+                center = Offset(cx, size.height / 2),
             )
         }
     }
@@ -315,7 +366,7 @@ private fun formatDayName(dateStr: String?, isToday: Boolean, todayLabel: String
         val sdf = SimpleDateFormat(DATE_PATTERN, Locale.US)
         val date = sdf.parse(dateStr) ?: return dateStr
         SimpleDateFormat("EEE", Locale.getDefault()).format(date)
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         dateStr
     }
 }

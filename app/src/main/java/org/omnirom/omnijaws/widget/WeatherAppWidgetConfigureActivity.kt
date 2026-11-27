@@ -51,7 +51,7 @@ class WeatherAppWidgetConfigureActivity : ComponentActivity() {
             AxionTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.surfaceContainer
+                    color = MaterialTheme.colorScheme.surface
                 ) {
                     val state by viewModel.uiState.collectAsState()
                     WeatherAppWidgetConfigureScreen(

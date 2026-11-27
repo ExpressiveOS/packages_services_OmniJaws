@@ -13,13 +13,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package org.omnirom.omnijaws.ui
 
 import android.graphics.drawable.Drawable
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,23 +39,26 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Air
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.DeviceThermostat
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -69,23 +74,35 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.android.axion.compose.expressive.ExpressiveMorphButton
+import com.android.axion.compose.expressive.ExpressiveMorphContainer
+import com.android.axion.compose.expressive.ExpressiveMorphLoadingIndicator
+import com.android.axion.compose.expressive.ExpressiveShapePreset
+import com.android.axion.compose.expressive.ExpressiveWavyCircularProgress
+import com.android.axion.compose.expressive.ExpressiveWavyLinearProgress
+import com.android.axion.compose.expressive.rememberExpressiveHaptics
+import com.android.axion.compose.expressive.rememberExpressiveReducedMotion
+import com.android.axion.compose.preferences.PreferenceTokens
+import com.android.axion.compose.theme.withTabularNums
 import com.android.internal.util.android.OmniJawsClient
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import org.omnirom.omnijaws.R
 import org.omnirom.omnijaws.ui.components.DailyForecastCard
 import org.omnirom.omnijaws.ui.components.DetailCardsGrid
 import org.omnirom.omnijaws.ui.components.HourlyForecastCard
 import org.omnirom.omnijaws.ui.components.rememberDrawablePainter
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun WeatherDashboardScreen(
@@ -97,7 +114,7 @@ fun WeatherDashboardScreen(
     onRequestLocationPermission: () -> Unit,
     iconPack: String,
     iconTheme: Int,
-    getConditionIcon: (Int) -> Drawable?
+    getConditionIcon: (Int) -> Drawable?,
 ) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -114,24 +131,25 @@ fun WeatherDashboardScreen(
                 onLocationClick = {
                     scope.launch { drawerState.close() }
                     onLocationClick()
-                }
+                },
             )
-        }
+        },
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.surfaceContainer
+            color = MaterialTheme.colorScheme.surface,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .windowInsetsPadding(WindowInsets.statusBars),
             ) {
                 TopBar(
                     city = uiState.weatherInfo?.city ?: "",
+                    isRefreshing = uiState.isLoading,
                     onMenuClick = { scope.launch { drawerState.open() } },
                     onRefreshClick = onRefresh,
-                    onSettingsClick = onSettingsClick
+                    onSettingsClick = onSettingsClick,
                 )
 
                 val weatherInfo = uiState.weatherInfo
@@ -140,10 +158,12 @@ fun WeatherDashboardScreen(
                         RefreshIndicator(visible = uiState.isLoading)
                         WeatherContent(
                             weather = weatherInfo,
+                            isLoading = uiState.isLoading,
                             iconPack = iconPack,
                             iconTheme = iconTheme,
                             getConditionIcon = getConditionIcon,
-                            modifier = Modifier.weight(1f)
+                            onRefresh = onRefresh,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                     uiState.isLoading -> {
@@ -151,9 +171,12 @@ fun WeatherDashboardScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
-                            contentAlignment = Alignment.Center
+                            contentAlignment = Alignment.Center,
                         ) {
-                            CircularProgressIndicator()
+                            ExpressiveMorphLoadingIndicator(
+                                size = 56.dp,
+                                contained = true,
+                            )
                         }
                     }
                     else -> {
@@ -168,7 +191,7 @@ fun WeatherDashboardScreen(
                             onPickLocation = onLocationClick,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f)
+                                .weight(1f),
                         )
                     }
                 }
@@ -179,15 +202,16 @@ fun WeatherDashboardScreen(
 
 @Composable
 private fun RefreshIndicator(visible: Boolean) {
+    if (!visible) return
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .height(4.dp)
+            .padding(horizontal = 20.dp, vertical = 4.dp),
     ) {
-        if (visible) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-        }
+        ExpressiveWavyLinearProgress(
+            progress = null,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
@@ -201,12 +225,12 @@ private fun ErrorState(
     onOpenLocationSettings: () -> Unit,
     onRequestLocationPermission: () -> Unit,
     onPickLocation: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
 ) {
     val isLocationError = error == OmniJawsClient.EXTRA_ERROR_LOCATION
     val locationFix = if (isLocationError) locationIssue else LocationIssue.NONE
     val showApiKeyError = apiKeyMissing && !isLocationError &&
-            error != OmniJawsClient.EXTRA_ERROR_DISABLED
+        error != OmniJawsClient.EXTRA_ERROR_DISABLED
 
     val titleRes = if (showApiKeyError) R.string.omnijaws_error_api_key_missing else when (locationFix) {
         LocationIssue.SERVICES_DISABLED -> R.string.omnijaws_error_location_services_off
@@ -230,20 +254,35 @@ private fun ErrorState(
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 32.dp)
+            modifier = Modifier.padding(horizontal = 32.dp),
         ) {
+            ExpressiveMorphContainer(
+                active = false,
+                inactivePreset = ExpressiveShapePreset.COOKIE_9,
+                activePreset = ExpressiveShapePreset.SOFT_BURST,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(72.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Cloud,
+                    contentDescription = null,
+                    modifier = Modifier.size(34.dp),
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = stringResource(titleRes),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
+                style = MaterialTheme.typography.titleLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = stringResource(subtitleRes),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.outline,
-                textAlign = TextAlign.Center
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -252,7 +291,7 @@ private fun ErrorState(
                     PrimaryActionButton(
                         icon = Icons.Outlined.LocationOn,
                         labelRes = R.string.omnijaws_action_open_location_settings,
-                        onClick = onOpenLocationSettings
+                        onClick = onOpenLocationSettings,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                 }
@@ -260,7 +299,7 @@ private fun ErrorState(
                     PrimaryActionButton(
                         icon = Icons.Outlined.MyLocation,
                         labelRes = R.string.omnijaws_action_grant_location_permission,
-                        onClick = onRequestLocationPermission
+                        onClick = onRequestLocationPermission,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                 }
@@ -268,7 +307,7 @@ private fun ErrorState(
                     PrimaryActionButton(
                         icon = Icons.Outlined.LocationOn,
                         labelRes = R.string.omnijaws_action_choose_location,
-                        onClick = onPickLocation
+                        onClick = onPickLocation,
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                 }
@@ -276,22 +315,35 @@ private fun ErrorState(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(onClick = onRefresh) {
-                    Icon(
-                        Icons.Outlined.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                ExpressiveMorphButton(
+                    onClick = onRefresh,
+                    selected = false,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                ) {
                     Text(stringResource(R.string.omnijaws_update_title))
                 }
-                FilledTonalButton(onClick = onSettingsClick) {
-                    Icon(
-                        Icons.Outlined.Settings,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+
+                ExpressiveMorphButton(
+                    onClick = onSettingsClick,
+                    selected = false,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.Settings,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
+                ) {
                     Text(stringResource(R.string.omnijaws_settings_title))
                 }
             }
@@ -310,11 +362,15 @@ private fun ErrorState(
 private fun PrimaryActionButton(
     icon: ImageVector,
     @StringRes labelRes: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
-    Button(onClick = onClick) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(8.dp))
+    ExpressiveMorphButton(
+        onClick = onClick,
+        selected = true,
+        leadingIcon = {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        },
+    ) {
         Text(stringResource(labelRes))
     }
 }
@@ -323,27 +379,31 @@ private fun PrimaryActionButton(
 private fun DrawerContent(
     city: String,
     onSettingsClick: () -> Unit,
-    onLocationClick: () -> Unit
+    onLocationClick: () -> Unit,
 ) {
     ModalDrawerSheet(
-        windowInsets = WindowInsets.statusBars
+        drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        windowInsets = WindowInsets.statusBars,
     ) {
         Spacer(modifier = Modifier.height(24.dp))
         Text(
             text = stringResource(R.string.omnijaws_activity_title),
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp)
+            style = MaterialTheme.typography.headlineSmallEmphasized,
+            modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
         )
         if (city.isNotEmpty()) {
             Text(
                 text = city,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 28.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = 28.dp, vertical = 4.dp),
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 28.dp))
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 28.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        )
         Spacer(modifier = Modifier.height(8.dp))
 
         NavigationDrawerItem(
@@ -351,14 +411,14 @@ private fun DrawerContent(
             label = { Text(stringResource(R.string.omnijaws_weather_custom_location_title)) },
             selected = false,
             onClick = onLocationClick,
-            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
         )
         NavigationDrawerItem(
             icon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
             label = { Text(stringResource(R.string.omnijaws_settings_title)) },
             selected = false,
             onClick = onSettingsClick,
-            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
         )
     }
 }
@@ -366,10 +426,12 @@ private fun DrawerContent(
 @Composable
 private fun WeatherContent(
     weather: OmniJawsClient.WeatherInfo,
+    isLoading: Boolean,
     iconPack: String,
     iconTheme: Int,
     getConditionIcon: (Int) -> Drawable?,
-    modifier: Modifier = Modifier
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val providerName = providerDisplayName(weather.provider)
 
@@ -381,16 +443,18 @@ private fun WeatherContent(
             start = 16.dp,
             end = 16.dp,
             top = 8.dp,
-            bottom = 24.dp
+            bottom = 24.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            WeatherSummaryRow(
+            WeatherSummaryHeroCard(
                 weather = weather,
+                isLoading = isLoading,
                 iconPack = iconPack,
                 iconTheme = iconTheme,
-                getConditionIcon = getConditionIcon
+                getConditionIcon = getConditionIcon,
+                onRefresh = onRefresh,
             )
         }
 
@@ -401,7 +465,7 @@ private fun WeatherContent(
                     tempUnits = weather.tempUnits ?: "",
                     iconPack = iconPack,
                     iconTheme = iconTheme,
-                    getConditionIcon = getConditionIcon
+                    getConditionIcon = getConditionIcon,
                 )
             }
         }
@@ -413,7 +477,7 @@ private fun WeatherContent(
                     currentTemp = weather.temp,
                     iconPack = iconPack,
                     iconTheme = iconTheme,
-                    getConditionIcon = getConditionIcon
+                    getConditionIcon = getConditionIcon,
                 )
             }
         }
@@ -424,17 +488,17 @@ private fun WeatherContent(
 
         if (providerName.isNotBlank()) {
             item {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = stringResource(
                         R.string.omnijaws_dashboard_provider_attribution,
-                        providerName
+                        providerName,
                     ),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp)
+                        .padding(horizontal = 8.dp),
                 )
             }
         }
@@ -454,156 +518,272 @@ private fun providerDisplayName(providerId: String?): String = when (providerId)
 @Composable
 private fun TopBar(
     city: String,
+    isRefreshing: Boolean,
     onMenuClick: () -> Unit,
     onRefreshClick: () -> Unit,
-    onSettingsClick: () -> Unit
+    onSettingsClick: () -> Unit,
 ) {
+    val haptics = rememberExpressiveHaptics()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        IconButton(onClick = onMenuClick) {
+        FilledTonalIconButton(
+            onClick = {
+                haptics.performStepTick()
+                onMenuClick()
+            },
+            shape = IconButtonDefaults.smallRoundShape,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+        ) {
             Icon(
                 imageVector = Icons.Outlined.Menu,
-                contentDescription = stringResource(R.string.omnijaws_menu_title)
+                contentDescription = stringResource(R.string.omnijaws_menu_title),
             )
         }
+
         Row(
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             if (city.isNotEmpty()) {
-                Icon(
-                    imageVector = Icons.Outlined.LocationOn,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.LocationOn,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = city,
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+
+        FilledTonalIconButton(
+            onClick = {
+                haptics.performConfirm()
+                onRefreshClick()
+            },
+            enabled = !isRefreshing,
+            shape = IconButtonDefaults.smallRoundShape,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+        ) {
+            if (isRefreshing) {
+                ExpressiveWavyCircularProgress(
+                    size = 20.dp,
+                    strokeWidth = 2.5.dp,
                 )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = city,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = stringResource(R.string.omnijaws_update_title),
                 )
             }
         }
-        IconButton(onClick = onRefreshClick) {
-            Icon(
-                imageVector = Icons.Outlined.Refresh,
-                contentDescription = stringResource(R.string.omnijaws_update_title)
-            )
-        }
-        IconButton(onClick = onSettingsClick) {
+
+        FilledTonalIconButton(
+            onClick = {
+                haptics.performStepTick()
+                onSettingsClick()
+            },
+            shape = IconButtonDefaults.smallRoundShape,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+        ) {
             Icon(
                 imageVector = Icons.Outlined.Settings,
-                contentDescription = stringResource(R.string.omnijaws_settings_title)
+                contentDescription = stringResource(R.string.omnijaws_settings_title),
             )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun WeatherSummaryRow(
+private fun WeatherSummaryHeroCard(
     weather: OmniJawsClient.WeatherInfo,
+    isLoading: Boolean,
     iconPack: String,
     iconTheme: Int,
-    getConditionIcon: (Int) -> Drawable?
+    getConditionIcon: (Int) -> Drawable?,
+    onRefresh: () -> Unit,
 ) {
+    val reducedMotion = rememberExpressiveReducedMotion()
     val icon = remember(weather.conditionCode, iconPack, iconTheme) {
         if (weather.conditionCode < 0) null else getConditionIcon(weather.conditionCode)
     }
-
     val today = remember(weather.forecasts) { weather.forecasts?.firstValidToday() }
 
-    val enterScale = remember { Animatable(0.5f) }
-    val enterAlpha = remember { Animatable(0f) }
+    val enterScale = remember { Animatable(if (reducedMotion) 1f else 0.72f) }
+    val enterAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 
-    LaunchedEffect(weather.conditionCode) {
-        enterScale.snapTo(0.5f)
-        enterAlpha.snapTo(0f)
-        launch { enterScale.animateTo(1f, spatialSpec) }
-        launch { enterAlpha.animateTo(1f, tween(400)) }
+    LaunchedEffect(weather.conditionCode, reducedMotion) {
+        if (reducedMotion) {
+            enterScale.snapTo(1f)
+            enterAlpha.snapTo(1f)
+        } else {
+            enterScale.snapTo(0.72f)
+            enterAlpha.snapTo(0f)
+            launch { enterScale.animateTo(1f, spatialSpec) }
+            launch { enterAlpha.animateTo(1f, effectsSpec) }
+        }
     }
 
+    val heroBrush = Brush.linearGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.surfaceContainerLow,
+            MaterialTheme.colorScheme.surfaceContainer,
+        ),
+    )
+
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(PreferenceTokens.CornerRadiusOuter))
+            .background(heroBrush)
+            .padding(22.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${weather.temp}${weather.tempUnits ?: ""}",
-                    style = MaterialTheme.typography.displayLarge.copy(
-                        fontWeight = FontWeight.Light
-                    ),
+                    text = "${weather.temp ?: "--"}${weather.tempUnits ?: ""}",
+                    style = MaterialTheme.typography.displayLargeEmphasized.withTabularNums(),
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
+                    maxLines = 1,
                 )
-            }
-
-            Column(horizontalAlignment = Alignment.End) {
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = weather.condition ?: "",
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
-                    textAlign = TextAlign.End
                 )
-                Spacer(modifier = Modifier.height(2.dp))
                 if (today != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Outlined.ArrowDownward,
                             contentDescription = stringResource(R.string.omnijaws_temperature_low),
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.primary
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                         Text(
                             text = "${today.low}\u00b0",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodyMediumEmphasized.withTabularNums(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Icon(
                             imageVector = Icons.Outlined.ArrowUpward,
                             contentDescription = stringResource(R.string.omnijaws_temperature_high),
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.error
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.error,
                         )
                         Text(
                             text = "${today.high}\u00b0",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodyMediumEmphasized.withTabularNums(),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(16.dp))
+
+            ExpressiveMorphContainer(
+                active = !isLoading,
+                inactivePreset = ExpressiveShapePreset.SQUIRCLE,
+                activePreset = ExpressiveShapePreset.COOKIE_9,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                onClick = onRefresh,
+                modifier = Modifier
+                    .size(116.dp)
+                    .graphicsLayer {
+                        scaleX = enterScale.value
+                        scaleY = enterScale.value
+                        alpha = enterAlpha.value
+                    },
+            ) {
+                when {
+                    isLoading -> {
+                        ExpressiveMorphLoadingIndicator(
+                            size = 56.dp,
+                            contained = false,
+                        )
+                    }
+                    icon != null -> {
+                        Image(
+                            painter = rememberDrawablePainter(icon),
+                            contentDescription = weather.condition,
+                            modifier = Modifier.size(76.dp),
+                        )
+                    }
+                    else -> {
+                        Icon(
+                            imageVector = Icons.Outlined.Cloud,
+                            contentDescription = null,
+                            modifier = Modifier.size(52.dp),
                         )
                     }
                 }
             }
         }
 
-        if (icon != null) {
-            Image(
-                painter = rememberDrawablePainter(icon),
-                contentDescription = weather.condition,
-                modifier = Modifier
-                    .size(160.dp)
-                    .graphicsLayer {
-                        scaleX = enterScale.value
-                        scaleY = enterScale.value
-                        alpha = enterAlpha.value
-                    }
-            )
+        Spacer(modifier = Modifier.height(18.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (!weather.feelsLike.isNaN()) {
+                WeatherMetricChip(
+                    icon = Icons.Outlined.DeviceThermostat,
+                    text = "${weather.feelsLike.roundToInt()}${weather.tempUnits ?: ""}",
+                )
+            }
+            if (!weather.windSpeed.isNullOrBlank()) {
+                WeatherMetricChip(
+                    icon = Icons.Outlined.Air,
+                    text = "${weather.windSpeed} ${weather.windUnits ?: ""}".trim(),
+                )
+            }
+            if (!weather.humidity.isNullOrBlank()) {
+                WeatherMetricChip(
+                    icon = Icons.Outlined.WaterDrop,
+                    text = weather.humidity,
+                )
+            }
         }
     }
 }

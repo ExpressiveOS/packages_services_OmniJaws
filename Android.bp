@@ -15,6 +15,7 @@ android_app {
 
   kotlincflags: [
     "-Xjvm-default=all",
+    "-opt-in=kotlin.RequiresOptIn",
   ],
 
   static_libs: [
@@ -34,6 +35,8 @@ android_app {
     "androidx.compose.ui_ui",
     "androidx.compose.ui_ui-tooling-preview",
     "androidx.compose.animation_animation",
+    "androidx.compose.animation_animation-core",
+    "androidx.graphics_graphics-shapes",
     "androidx.lifecycle_lifecycle-runtime-compose",
     "androidx.lifecycle_lifecycle-runtime-ktx",
     "androidx.lifecycle_lifecycle-viewmodel-compose",
