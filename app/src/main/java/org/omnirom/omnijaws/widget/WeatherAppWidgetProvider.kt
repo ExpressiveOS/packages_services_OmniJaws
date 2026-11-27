@@ -399,7 +399,7 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
                 widget.setViewVisibility(R.id.info_container, View.VISIBLE)
                 widget.setTextViewText(
                     R.id.info_text,
-                    context.resources.getString(R.string.omnijaws_service_unkown)
+                    context.resources.getString(R.string.omnijaws_service_unknown)
                 )
             }
         }

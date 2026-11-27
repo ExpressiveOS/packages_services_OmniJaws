@@ -27,6 +27,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.preference.PreferenceManager
 import com.android.internal.util.android.OmniJawsClient
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -36,8 +37,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
-
 import org.omnirom.omnijaws.Config
 import org.omnirom.omnijaws.WeatherUpdateService
 import org.omnirom.omnijaws.icon.IconProvider
@@ -53,6 +52,8 @@ data class WeatherUiState(
     val weatherInfo: OmniJawsClient.WeatherInfo? = null,
     val isLoading: Boolean = true,
     val error: Int? = null,
+    val refreshError: Int? = null,
+    val refreshErrorNonce: Long = 0L,
     val iconPack: String = "",
     val iconTheme: Int = IconProvider.ICON_THEME_DEFAULT,
     val locationIssue: LocationIssue = LocationIssue.NONE,
@@ -75,11 +76,12 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     private var refreshTimeoutJob: Job? = null
 
     private var otherSourceUpdateRequested = false
+    private var refreshBaselineTimestamp: Long? = null
 
     private val isRefreshPending: Boolean
         get() = refreshTimeoutJob?.isActive == true
 
-    fun queryWeather(endRefresh: Boolean = true) {
+    fun queryWeather(endRefresh: Boolean = true, fromTimeout: Boolean = false) {
         val context = getApplication<Application>()
         viewModelScope.launch {
             val info = withContext(Dispatchers.IO) {
@@ -109,10 +111,35 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
             if (endRefresh) refreshTimeoutJob?.cancel()
 
             val requestUpdate = wrongSource && enabled &&
-                    !otherSourceUpdateRequested && !isRefreshPending
+                !otherSourceUpdateRequested && !isRefreshPending
             val showLoading = requestUpdate && locationIssue == LocationIssue.NONE
 
+            val baselineTs = refreshBaselineTimestamp
+            val timedOutOnStaleCache = fromTimeout &&
+                usableInfo != null &&
+                baselineTs != null &&
+                usableInfo.timeStamp == baselineTs
+            if (endRefresh) {
+                refreshBaselineTimestamp = null
+            }
+
             _uiState.update { current ->
+                val nextRefreshError = when {
+                    usableInfo == null -> null
+                    timedOutOnStaleCache -> if (locationIssue != LocationIssue.NONE) {
+                        OmniJawsClient.EXTRA_ERROR_LOCATION
+                    } else {
+                        OmniJawsClient.EXTRA_ERROR_NETWORK
+                    }
+                    endRefresh -> null
+                    else -> current.refreshError
+                }
+                val nextNonce = if (timedOutOnStaleCache) {
+                    current.refreshErrorNonce + 1L
+                } else {
+                    current.refreshErrorNonce
+                }
+
                 current.copy(
                     weatherInfo = usableInfo,
                     isLoading = isRefreshPending || showLoading,
@@ -123,6 +150,8 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                         current.error != null -> current.error
                         else -> OmniJawsClient.EXTRA_ERROR_NETWORK
                     },
+                    refreshError = nextRefreshError,
+                    refreshErrorNonce = nextNonce,
                     iconPack = iconPack,
                     iconTheme = iconTheme,
                     locationIssue = locationIssue,
@@ -139,23 +168,36 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
 
     fun onWeatherError(errorReason: Int) {
         refreshTimeoutJob?.cancel()
-        _uiState.update {
-            it.copy(
+        refreshBaselineTimestamp = null
+        val issue = resolveLocationIssue()
+        _uiState.update { current ->
+            val hasCachedWeather = current.weatherInfo != null
+            current.copy(
                 error = errorReason,
+                refreshError = if (hasCachedWeather) errorReason else null,
+                refreshErrorNonce = if (hasCachedWeather) {
+                    current.refreshErrorNonce + 1L
+                } else {
+                    current.refreshErrorNonce
+                },
                 isLoading = false,
-                locationIssue = resolveLocationIssue()
+                locationIssue = issue
             )
         }
+    }
+
+    fun dismissRefreshError() {
+        _uiState.update { it.copy(refreshError = null) }
     }
 
     fun syncWithLocationState() {
         val state = _uiState.value
         val issue = resolveLocationIssue()
         val recovered = issue == LocationIssue.NONE &&
-                state.locationIssue != LocationIssue.NONE &&
-                state.weatherInfo == null &&
-                state.error == OmniJawsClient.EXTRA_ERROR_LOCATION &&
-                !isRefreshPending
+            state.locationIssue != LocationIssue.NONE &&
+            state.weatherInfo == null &&
+            state.error == OmniJawsClient.EXTRA_ERROR_LOCATION &&
+            !isRefreshPending
 
         if (recovered) {
             _uiState.update { it.copy(locationIssue = issue) }
@@ -166,7 +208,8 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun forceRefresh() {
-        _uiState.update { it.copy(isLoading = true, error = null) }
+        refreshBaselineTimestamp = _uiState.value.weatherInfo?.timeStamp
+        _uiState.update { it.copy(isLoading = true, error = null, refreshError = null) }
         requestServiceUpdate()
         startRefreshTimeout()
     }
@@ -183,11 +226,13 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         Config.setLocationName(context, name)
 
         otherSourceUpdateRequested = true
+        refreshBaselineTimestamp = null
         _uiState.update {
             it.copy(
                 weatherInfo = null,
                 isLoading = true,
                 error = null,
+                refreshError = null,
                 locationIssue = LocationIssue.NONE
             )
         }
@@ -217,7 +262,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         refreshTimeoutJob = viewModelScope.launch {
             delay(REFRESH_TIMEOUT_MS)
             if (_uiState.value.isLoading) {
-                queryWeather()
+                queryWeather(endRefresh = true, fromTimeout = true)
             }
         }
     }
@@ -253,9 +298,9 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
 
         val hasPermission =
             context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
-                    PackageManager.PERMISSION_GRANTED ||
+                PackageManager.PERMISSION_GRANTED ||
             context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
-                    PackageManager.PERMISSION_GRANTED
+                PackageManager.PERMISSION_GRANTED
         if (!hasPermission) return LocationIssue.PERMISSION_MISSING
 
         return LocationIssue.NONE

@@ -17,8 +17,10 @@
 
 package org.omnirom.omnijaws.ui.components
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -50,22 +52,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import android.text.format.DateFormat
 import com.android.axion.compose.preferences.PreferenceTokens
 import com.android.axion.compose.theme.withTabularNums
 import com.android.internal.util.android.OmniJawsClient
-import org.omnirom.omnijaws.R
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -74,6 +76,10 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import org.omnirom.omnijaws.R
+
+@Composable
+private fun isDarkSurfaceTheme(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
 @Composable
 fun DetailCardsGrid(weather: OmniJawsClient.WeatherInfo) {
@@ -97,7 +103,7 @@ fun DetailCardsGrid(weather: OmniJawsClient.WeatherInfo) {
                     speed = weather.windSpeed,
                     direction = weather.pinWheel ?: "",
                     windUnits = weather.windUnits ?: "",
-                    windDeg = weather.windDirection?.replace("\u00b0", "")?.trim()?.toIntOrNull() ?: 0,
+                    windDeg = weather.windDirection?.replace("°", "")?.trim()?.toIntOrNull() ?: 0,
                     modifier = m
                 )
             }
@@ -214,13 +220,13 @@ private fun FeelsLikeCard(
         if (actual != null) {
             val delta = (feelsLike - actual).roundToInt()
             val deltaText = when {
-                delta > 0 -> "\u0394 +$delta\u00b0"
-                delta < 0 -> "\u0394 -${abs(delta)}\u00b0"
-                else -> "\u0394 0\u00b0"
+                delta > 0 -> "Δ +$delta°"
+                delta < 0 -> "Δ -${abs(delta)}°"
+                else -> "Δ 0°"
             }
             Text(
                 text = deltaText,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.withTabularNums(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -228,7 +234,7 @@ private fun FeelsLikeCard(
         FeelsLikeBar(
             feelsFraction = frac(feelsLike),
             actualFraction = actual?.let { frac(it) },
-            modifier = Modifier.fillMaxWidth().height(10.dp)
+            modifier = Modifier.fillMaxWidth().height(12.dp)
         )
     }
 }
@@ -239,33 +245,72 @@ private fun FeelsLikeBar(
     actualFraction: Float?,
     modifier: Modifier
 ) {
-    val gradient = listOf(
-        Color(0xFF42A5F5), // cold
-        Color(0xFF66BB6A), // mild
-        Color(0xFFFFA726), // warm
-        Color(0xFFEF5350)  // hot
-    )
+    val darkTheme = isDarkSurfaceTheme()
+    val gradient = remember(darkTheme) {
+        if (darkTheme) {
+            listOf(
+                Color(0xFF64B5F6), // cold (> 8:1 on dark/black)
+                Color(0xFF81C784), // mild (> 9:1)
+                Color(0xFFFFB74D), // warm (> 10:1)
+                Color(0xFFEF5350), // hot (> 5:1)
+            )
+        } else {
+            listOf(
+                Color(0xFF1976D2), // cold (> 4.5:1 on light)
+                Color(0xFF2E7D32), // mild (> 5:1)
+                Color(0xFFE65100), // warm (> 3.9:1)
+                Color(0xFFC62828), // hot (> 5.5:1)
+            )
+        }
+    }
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val markerColor = MaterialTheme.colorScheme.onSurface
     val markerCore = MaterialTheme.colorScheme.surfaceContainerLow
     val f = feelsFraction.coerceIn(0f, 1f)
 
-    Canvas(modifier = modifier) {
-        val y = size.height / 2
-        drawLine(
-            brush = Brush.horizontalGradient(gradient),
-            start = Offset(0f, y),
-            end = Offset(size.width, y),
-            strokeWidth = 6.dp.toPx(),
-            cap = StrokeCap.Round
-        )
-        actualFraction?.let { af ->
-            val ax = (size.width * af.coerceIn(0f, 1f)).coerceIn(0f, size.width)
-            drawCircle(markerColor, 4.dp.toPx(), Offset(ax, y), style = Stroke(width = 2.dp.toPx()))
+    Box(
+        modifier = modifier.drawWithCache {
+            val y = size.height / 2f
+            val markerRadius = 5.dp.toPx()
+            val barStroke = 6.dp.toPx()
+            val trackStroke = 8.dp.toPx()
+            val startX = markerRadius
+            val endX = (size.width - markerRadius).coerceAtLeast(startX)
+            val usable = (endX - startX).coerceAtLeast(0f)
+            val barBrush = Brush.horizontalGradient(
+                colors = gradient,
+                startX = startX,
+                endX = endX.coerceAtLeast(startX + 1f),
+            )
+            val actualStroke = Stroke(width = 2.dp.toPx())
+            val actualRadius = 4.dp.toPx()
+            val coreRadius = 3.dp.toPx()
+
+            onDrawBehind {
+                drawLine(
+                    color = trackColor,
+                    start = Offset(startX, y),
+                    end = Offset(endX, y),
+                    strokeWidth = trackStroke,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    brush = barBrush,
+                    start = Offset(startX, y),
+                    end = Offset(endX, y),
+                    strokeWidth = barStroke,
+                    cap = StrokeCap.Round,
+                )
+                actualFraction?.let { af ->
+                    val ax = (startX + usable * af.coerceIn(0f, 1f)).coerceIn(startX, endX)
+                    drawCircle(markerColor, actualRadius, Offset(ax, y), style = actualStroke)
+                }
+                val fx = (startX + usable * f).coerceIn(startX, endX)
+                drawCircle(markerColor, markerRadius, Offset(fx, y))
+                drawCircle(markerCore, coreRadius, Offset(fx, y))
+            }
         }
-        val fx = (size.width * f).coerceIn(0f, size.width)
-        drawCircle(markerColor, 5.dp.toPx(), Offset(fx, y))
-        drawCircle(markerCore, 3.dp.toPx(), Offset(fx, y))
-    }
+    )
 }
 
 @Composable
@@ -312,18 +357,24 @@ private fun UvBar(uvi: Float, modifier: Modifier) {
     }
 
     Canvas(modifier = modifier) {
+        val radius = size.height / 2f
+        val startX = radius
+        val endX = (size.width - radius).coerceAtLeast(startX)
+        val usable = (endX - startX).coerceAtLeast(0f)
+        val y = size.height / 2f
+
         drawLine(
             color = trackColor,
-            start = Offset(0f, size.height / 2),
-            end = Offset(size.width, size.height / 2),
+            start = Offset(startX, y),
+            end = Offset(endX, y),
             strokeWidth = size.height,
             cap = StrokeCap.Round
         )
         if (fraction > 0f) {
             drawLine(
                 color = activeColor,
-                start = Offset(0f, size.height / 2),
-                end = Offset(size.width * fraction, size.height / 2),
+                start = Offset(startX, y),
+                end = Offset(startX + usable * fraction, y),
                 strokeWidth = size.height,
                 cap = StrokeCap.Round
             )
@@ -334,30 +385,45 @@ private fun UvBar(uvi: Float, modifier: Modifier) {
 @Composable
 private fun ProgressBar(
     fraction: Float,
-    activeBrush: Brush,
+    gradient: List<Color>,
     modifier: Modifier
 ) {
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val f = fraction.coerceIn(0f, 1f)
-    Canvas(modifier = modifier) {
-        val y = size.height / 2
-        drawLine(
-            color = trackColor,
-            start = Offset(0f, y),
-            end = Offset(size.width, y),
-            strokeWidth = size.height,
-            cap = StrokeCap.Round
-        )
-        if (f > 0f) {
-            drawLine(
-                brush = activeBrush,
-                start = Offset(0f, y),
-                end = Offset(size.width * f, y),
-                strokeWidth = size.height,
-                cap = StrokeCap.Round
+
+    Box(
+        modifier = modifier.drawWithCache {
+            val y = size.height / 2f
+            val radius = size.height / 2f
+            val startX = radius
+            val endX = (size.width - radius).coerceAtLeast(startX)
+            val usable = (endX - startX).coerceAtLeast(0f)
+            val activeBrush = Brush.horizontalGradient(
+                colors = gradient,
+                startX = startX,
+                endX = endX.coerceAtLeast(startX + 1f),
             )
+
+            onDrawBehind {
+                drawLine(
+                    color = trackColor,
+                    start = Offset(startX, y),
+                    end = Offset(endX, y),
+                    strokeWidth = size.height,
+                    cap = StrokeCap.Round,
+                )
+                if (f > 0f) {
+                    drawLine(
+                        brush = activeBrush,
+                        start = Offset(startX, y),
+                        end = Offset(startX + usable * f, y),
+                        strokeWidth = size.height,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
         }
-    }
+    )
 }
 
 @Composable
@@ -366,23 +432,48 @@ private fun ScaleBar(
     gradient: List<Color>,
     modifier: Modifier
 ) {
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val markerColor = MaterialTheme.colorScheme.onSurface
     val markerCore = MaterialTheme.colorScheme.surfaceContainerLow
     val f = fraction.coerceIn(0f, 1f)
-    Canvas(modifier = modifier) {
-        val y = size.height / 2
-        val barHeight = 6.dp.toPx()
-        drawLine(
-            brush = Brush.horizontalGradient(gradient),
-            start = Offset(0f, y),
-            end = Offset(size.width, y),
-            strokeWidth = barHeight,
-            cap = StrokeCap.Round
-        )
-        val markerX = (size.width * f).coerceIn(0f, size.width)
-        drawCircle(markerColor, 5.dp.toPx(), Offset(markerX, y))
-        drawCircle(markerCore, 3.dp.toPx(), Offset(markerX, y))
-    }
+
+    Box(
+        modifier = modifier.drawWithCache {
+            val y = size.height / 2f
+            val markerRadius = 5.dp.toPx()
+            val coreRadius = 3.dp.toPx()
+            val barHeight = 6.dp.toPx()
+            val trackHeight = 8.dp.toPx()
+            val startX = markerRadius
+            val endX = (size.width - markerRadius).coerceAtLeast(startX)
+            val usable = (endX - startX).coerceAtLeast(0f)
+            val barBrush = Brush.horizontalGradient(
+                colors = gradient,
+                startX = startX,
+                endX = endX.coerceAtLeast(startX + 1f),
+            )
+
+            onDrawBehind {
+                drawLine(
+                    color = trackColor,
+                    start = Offset(startX, y),
+                    end = Offset(endX, y),
+                    strokeWidth = trackHeight,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    brush = barBrush,
+                    start = Offset(startX, y),
+                    end = Offset(endX, y),
+                    strokeWidth = barHeight,
+                    cap = StrokeCap.Round,
+                )
+                val markerX = (startX + usable * f).coerceIn(startX, endX)
+                drawCircle(markerColor, markerRadius, Offset(markerX, y))
+                drawCircle(markerCore, coreRadius, Offset(markerX, y))
+            }
+        }
+    )
 }
 
 @Composable
@@ -391,9 +482,14 @@ private fun HumidityCard(humidity: String?, modifier: Modifier) {
     val percent = remember(text) {
         text.filter { it.isDigit() }.toIntOrNull()
     }
-    val humidityBrush = Brush.horizontalGradient(
-        listOf(Color(0xFF81D4FA), Color(0xFF0288D1))
-    )
+    val darkTheme = isDarkSurfaceTheme()
+    val humidityGradient = remember(darkTheme) {
+        if (darkTheme) {
+            listOf(Color(0xFF81D4FA), Color(0xFF29B6F6))
+        } else {
+            listOf(Color(0xFF0288D1), Color(0xFF01579B))
+        }
+    }
 
     DetailCard(
         icon = Icons.Outlined.WaterDrop,
@@ -410,7 +506,7 @@ private fun HumidityCard(humidity: String?, modifier: Modifier) {
             Spacer(modifier = Modifier.weight(1f))
             ProgressBar(
                 fraction = percent / 100f,
-                activeBrush = humidityBrush,
+                gradient = humidityGradient,
                 modifier = Modifier.fillMaxWidth().height(6.dp)
             )
         }
@@ -532,7 +628,7 @@ private fun PressureCard(pressure: Float, modifier: Modifier) {
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
-            text = "${stringResource(R.string.omnijaws_unit_hpa)} \u00b7 ${stringResource(levelRes)}",
+            text = "${stringResource(R.string.omnijaws_unit_hpa)} · ${stringResource(levelRes)}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -540,7 +636,7 @@ private fun PressureCard(pressure: Float, modifier: Modifier) {
         ScaleBar(
             fraction = fraction,
             gradient = gradient,
-            modifier = Modifier.fillMaxWidth().height(10.dp)
+            modifier = Modifier.fillMaxWidth().height(12.dp)
         )
     }
 }
@@ -563,11 +659,15 @@ private fun VisibilityCard(visibility: Float, isMetric: Boolean, modifier: Modif
     val unit = stringResource(
         if (isMetric) R.string.omnijaws_unit_km else R.string.omnijaws_unit_mi
     )
-    val gradient = listOf(
-        Color(0xFF607D8B),
-        Color(0xFF90A4AE),
-        Color(0xFF4FC3F7)
-    )
+    val darkTheme = isDarkSurfaceTheme()
+    val outline = MaterialTheme.colorScheme.outline
+    val gradient = remember(darkTheme, outline) {
+        if (darkTheme) {
+            listOf(outline, Color(0xFF90A4AE), Color(0xFF4FC3F7))
+        } else {
+            listOf(outline, Color(0xFF546E7A), Color(0xFF0277BD))
+        }
+    }
 
     DetailCard(
         icon = Icons.Outlined.Visibility,
@@ -581,7 +681,7 @@ private fun VisibilityCard(visibility: Float, isMetric: Boolean, modifier: Modif
             maxLines = 1
         )
         Text(
-            text = "$unit \u00b7 ${stringResource(levelRes)}",
+            text = "$unit · ${stringResource(levelRes)}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -589,7 +689,7 @@ private fun VisibilityCard(visibility: Float, isMetric: Boolean, modifier: Modif
         ScaleBar(
             fraction = fraction,
             gradient = gradient,
-            modifier = Modifier.fillMaxWidth().height(10.dp)
+            modifier = Modifier.fillMaxWidth().height(12.dp)
         )
     }
 }
@@ -618,7 +718,7 @@ private fun SunriseSunsetCard(sunrise: Long, sunset: Long, modifier: Modifier) {
     ) {
         Text(
             text = daylightHours,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(modifier = Modifier.weight(1f))
@@ -654,73 +754,96 @@ private fun SunArc(sunrise: Long, sunset: Long, modifier: Modifier) {
     val horizonColor = MaterialTheme.colorScheme.outlineVariant
     val sunColor = MaterialTheme.colorScheme.primary
     val nightSunColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val darkTheme = isDarkSurfaceTheme()
 
     val now = remember(sunrise, sunset) { System.currentTimeMillis() }
     val dayLength = (sunset - sunrise).coerceAtLeast(1L)
     val isDay = now in sunrise..sunset
     val progress = ((now - sunrise).toFloat() / dayLength).coerceIn(0f, 1f)
 
-    val skyGradient = listOf(
-        Color(0xFFFFB74D),
-        Color(0xFFFFD54F),
-        Color(0xFFFF8A65)
-    )
-
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val arcPad = 4.dp.toPx()
-        val belowHorizon = 8.dp.toPx()
-        val baseY = h - belowHorizon
-        val domeH = baseY - arcPad
-
-        fun arcX(t: Float) = arcPad + (w - 2 * arcPad) * t
-        fun arcY(t: Float) = baseY - domeH * sin(PI * t).toFloat()
-
-        drawLine(
-            color = horizonColor,
-            start = Offset(0f, baseY),
-            end = Offset(w, baseY),
-            strokeWidth = 1.dp.toPx()
-        )
-        drawCircle(horizonColor, 2.dp.toPx(), Offset(arcX(0f), baseY))
-        drawCircle(horizonColor, 2.dp.toPx(), Offset(arcX(1f), baseY))
-
-        val steps = 60
-        val track = Path()
-        for (i in 0..steps) {
-            val t = i.toFloat() / steps
-            if (i == 0) track.moveTo(arcX(t), arcY(t)) else track.lineTo(arcX(t), arcY(t))
-        }
-        drawPath(track, trackColor, style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round))
-
-        if (isDay) {
-            if (progress > 0f) {
-                val activeSteps = (steps * progress).toInt().coerceAtLeast(1)
-                val active = Path()
-                for (i in 0..activeSteps) {
-                    val t = i.toFloat() / steps
-                    if (i == 0) active.moveTo(arcX(t), arcY(t)) else active.lineTo(arcX(t), arcY(t))
-                }
-                drawPath(
-                    active,
-                    brush = Brush.horizontalGradient(skyGradient),
-                    style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-            val sx = arcX(progress)
-            val sy = arcY(progress)
-            drawCircle(sunColor.copy(alpha = 0.22f), 9.dp.toPx(), Offset(sx, sy))
-            drawCircle(sunColor, 4.5.dp.toPx(), Offset(sx, sy))
+    val skyGradient = remember(darkTheme) {
+        if (darkTheme) {
+            listOf(Color(0xFFFFB74D), Color(0xFFFFD54F), Color(0xFFFF8A65))
         } else {
-            val sx = if (now < sunrise) arcX(0f) else arcX(1f)
-            val sy = baseY + belowHorizon / 2f
-            drawCircle(
-                nightSunColor.copy(alpha = 0.5f), 4.dp.toPx(), Offset(sx, sy),
-                style = Stroke(width = 1.5.dp.toPx())
-            )
+            listOf(Color(0xFFF57C00), Color(0xFFF9A825), Color(0xFFE64A19))
         }
     }
+
+    Box(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val sunHaloRadius = 9.dp.toPx()
+            val arcPad = sunHaloRadius.coerceAtLeast(4.dp.toPx())
+            val belowHorizon = 8.dp.toPx()
+            val baseY = h - belowHorizon
+            val domeH = (baseY - arcPad).coerceAtLeast(1f)
+
+            fun arcX(t: Float) = arcPad + (w - 2 * arcPad).coerceAtLeast(0f) * t
+            fun arcY(t: Float) = baseY - domeH * sin(PI * t).toFloat()
+
+            val steps = 60
+            val trackPath = Path()
+            for (i in 0..steps) {
+                val t = i.toFloat() / steps
+                if (i == 0) trackPath.moveTo(arcX(t), arcY(t)) else trackPath.lineTo(arcX(t), arcY(t))
+            }
+
+            val activePath = if (isDay && progress > 0f) {
+                val activeSteps = (steps * progress).toInt().coerceAtLeast(1)
+                Path().apply {
+                    for (i in 0..activeSteps) {
+                        val t = i.toFloat() / steps
+                        if (i == 0) moveTo(arcX(t), arcY(t)) else lineTo(arcX(t), arcY(t))
+                    }
+                }
+            } else {
+                null
+            }
+
+            val trackStroke = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round)
+            val activeStroke = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round)
+            val nightStroke = Stroke(width = 1.5.dp.toPx())
+            val skyBrush = Brush.horizontalGradient(
+                colors = skyGradient,
+                startX = arcPad,
+                endX = (w - arcPad).coerceAtLeast(arcPad + 1f),
+            )
+            val horizonStrokeWidth = 1.dp.toPx()
+            val horizonDotRadius = 2.dp.toPx()
+            val sunCoreRadius = 4.5.dp.toPx()
+            val nightSunRadius = 4.dp.toPx()
+            val sunX = if (isDay) arcX(progress) else if (now < sunrise) arcX(0f) else arcX(1f)
+            val sunY = if (isDay) arcY(progress) else baseY + belowHorizon / 2f
+
+            onDrawBehind {
+                drawLine(
+                    color = horizonColor,
+                    start = Offset(0f, baseY),
+                    end = Offset(w, baseY),
+                    strokeWidth = horizonStrokeWidth,
+                )
+                drawCircle(horizonColor, horizonDotRadius, Offset(arcX(0f), baseY))
+                drawCircle(horizonColor, horizonDotRadius, Offset(arcX(1f), baseY))
+                drawPath(trackPath, trackColor, style = trackStroke)
+
+                if (isDay) {
+                    if (activePath != null) {
+                        drawPath(activePath, brush = skyBrush, style = activeStroke)
+                    }
+                    drawCircle(sunColor.copy(alpha = 0.22f), sunHaloRadius, Offset(sunX, sunY))
+                    drawCircle(sunColor, sunCoreRadius, Offset(sunX, sunY))
+                } else {
+                    drawCircle(
+                        nightSunColor.copy(alpha = 0.5f),
+                        nightSunRadius,
+                        Offset(sunX, sunY),
+                        style = nightStroke,
+                    )
+                }
+            }
+        }
+    )
 }
 
 @Composable
@@ -747,11 +870,14 @@ private fun DewPointCard(dewPoint: Float, tempUnits: String, modifier: Modifier)
         if (isFahrenheit) ((dewPoint - 32f) / 47f).coerceIn(0f, 1f)   // 32..79 F
         else ((dewPoint - 0f) / 26f).coerceIn(0f, 1f)                 // 0..26 C
     }
-    val gradient = listOf(
-        Color(0xFFFFB74D),
-        Color(0xFF66BB6A),
-        Color(0xFF29B6F6)
-    )
+    val darkTheme = isDarkSurfaceTheme()
+    val gradient = remember(darkTheme) {
+        if (darkTheme) {
+            listOf(Color(0xFFFFB74D), Color(0xFF81C784), Color(0xFF4FC3F7))
+        } else {
+            listOf(Color(0xFFEF6C00), Color(0xFF2E7D32), Color(0xFF0277BD))
+        }
+    }
 
     DetailCard(
         icon = Icons.Outlined.WaterDrop,
@@ -773,7 +899,7 @@ private fun DewPointCard(dewPoint: Float, tempUnits: String, modifier: Modifier)
         ScaleBar(
             fraction = fraction,
             gradient = gradient,
-            modifier = Modifier.fillMaxWidth().height(10.dp)
+            modifier = Modifier.fillMaxWidth().height(12.dp)
         )
     }
 }

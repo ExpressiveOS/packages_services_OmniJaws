@@ -31,8 +31,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,6 +61,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -185,6 +190,9 @@ private fun BoxToggleRow(
     expanded: Boolean,
     onToggle: () -> Unit,
 ) {
+    val stateDesc = stringResource(
+        if (expanded) R.string.omnijaws_state_expanded else R.string.omnijaws_state_collapsed,
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -193,12 +201,14 @@ private fun BoxToggleRow(
     ) {
         Row(
             modifier = Modifier
+                .defaultMinSize(minHeight = 48.dp)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                .clickable(onClick = onToggle)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .semantics { stateDescription = stateDesc }
+                .clickable(role = Role.Button, onClick = onToggle)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = if (expanded) {
@@ -241,6 +251,7 @@ private fun DailyForecastRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -272,7 +283,7 @@ private fun DailyForecastRow(
         Spacer(modifier = Modifier.width(12.dp))
 
         Text(
-            text = "${forecast.low}\u00b0",
+            text = "${forecast.low}°",
             style = MaterialTheme.typography.bodyMedium.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -293,7 +304,7 @@ private fun DailyForecastRow(
         )
 
         Text(
-            text = "${forecast.high}\u00b0",
+            text = "${forecast.high}°",
             style = MaterialTheme.typography.bodyMediumEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
@@ -322,7 +333,7 @@ private fun TemperatureBar(
 
     Canvas(modifier = modifier) {
         val radius = size.height / 2
-        val usable = size.width - 2 * radius
+        val usable = (size.width - 2 * radius).coerceAtLeast(0f)
 
         drawLine(
             color = trackColor,

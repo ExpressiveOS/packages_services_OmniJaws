@@ -13,14 +13,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(
+    ExperimentalLayoutApi::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+)
 
 package org.omnirom.omnijaws.ui
 
 import android.graphics.drawable.Drawable
 import android.text.style.URLSpan
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,9 +33,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -44,15 +50,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Air
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.DeviceThermostat
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
@@ -70,7 +82,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,16 +99,22 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.text.HtmlCompat
+import com.android.axion.compose.expressive.ExpressiveEmptyState
 import com.android.axion.compose.expressive.ExpressiveMorphButton
 import com.android.axion.compose.expressive.ExpressiveMorphContainer
 import com.android.axion.compose.expressive.ExpressiveMorphLoadingIndicator
@@ -178,7 +195,7 @@ fun WeatherSettingsScreen(
     ) { padding ->
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -416,6 +433,12 @@ private fun LiveWeatherHeroPreviewCard(
         ),
     )
 
+    val refreshActionLabel = stringResource(R.string.omnijaws_refresh_weather_action)
+    val refreshDescription = remember(weather?.condition, refreshActionLabel) {
+        val cond = weather?.condition?.takeIf { it.isNotBlank() }
+        if (cond != null) "$cond, $refreshActionLabel" else refreshActionLabel
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -435,7 +458,12 @@ private fun LiveWeatherHeroPreviewCard(
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 onClick = onForceUpdate,
-                modifier = Modifier.size(72.dp),
+                role = Role.Button,
+                modifier = Modifier
+                    .size(72.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = refreshDescription
+                    },
             ) {
                 when {
                     isUpdating -> {
@@ -447,7 +475,7 @@ private fun LiveWeatherHeroPreviewCard(
                     conditionDrawable != null -> {
                         Image(
                             painter = rememberDrawablePainter(conditionDrawable),
-                            contentDescription = weather?.condition,
+                            contentDescription = null,
                             modifier = Modifier.size(44.dp),
                         )
                     }
@@ -473,7 +501,7 @@ private fun LiveWeatherHeroPreviewCard(
                         text = listOfNotNull(
                             weather.city?.takeIf { it.isNotBlank() },
                             weather.condition?.takeIf { it.isNotBlank() },
-                        ).joinToString(" \u00b7 "),
+                        ).joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -483,7 +511,7 @@ private fun LiveWeatherHeroPreviewCard(
                     Text(
                         text = stringResource(
                             if (isUpdating) R.string.omnijaws_service_progress
-                            else R.string.omnijaws_service_unkown,
+                            else R.string.omnijaws_service_unknown,
                         ),
                         style = MaterialTheme.typography.titleLargeEmphasized,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -518,20 +546,40 @@ private fun LiveWeatherHeroPreviewCard(
                     }
                 },
             ) {
-                Text(stringResource(R.string.omnijaws_update_title))
+                Text(
+                    text = stringResource(R.string.omnijaws_update_title),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
         if (weather != null) {
             Spacer(modifier = Modifier.height(16.dp))
-            Row(
+            val actualTempInt = remember(weather.temp) {
+                weather.temp?.trim()?.toFloatOrNull()?.roundToInt()
+            }
+            val feelsLikeInt = if (!weather.feelsLike.isNaN()) weather.feelsLike.roundToInt() else null
+            val showFeelsLikeChip = feelsLikeInt != null &&
+                (actualTempInt == null || feelsLikeInt != actualTempInt)
+
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (!weather.feelsLike.isNaN()) {
+                if (showFeelsLikeChip && feelsLikeInt != null) {
                     WeatherMetricChip(
                         icon = Icons.Outlined.DeviceThermostat,
-                        text = "${weather.feelsLike.roundToInt()}${weather.tempUnits ?: ""}",
+                        text = stringResource(
+                            R.string.omnijaws_feels_like_chip,
+                            "$feelsLikeInt${weather.tempUnits ?: ""}",
+                        ),
+                    )
+                } else if (!weather.pressure.isNaN()) {
+                    WeatherMetricChip(
+                        icon = Icons.Outlined.Compress,
+                        text = "${weather.pressure.roundToInt()} ${stringResource(R.string.omnijaws_unit_hpa)}",
                     )
                 }
                 if (!weather.windSpeed.isNullOrBlank()) {
@@ -663,21 +711,53 @@ private fun CustomLocationPickerDialog(
     onOpenFullScreenPicker: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     var query by remember { mutableStateOf(currentLocationName) }
-    var isSearching by remember { mutableStateOf(false) }
+    var searchStatus by remember { mutableStateOf(LocationSearchStatus.IDLE) }
     val results = remember { mutableStateListOf<GeoLocationItem>() }
     val scope = rememberCoroutineScope()
     var searchJob by remember { mutableStateOf<Job?>(null) }
     val focusRequester = remember { FocusRequester() }
     val haptics = rememberExpressiveHaptics()
 
+    fun triggerSearch(targetQuery: String, immediate: Boolean = false) {
+        searchJob?.cancel()
+        if (targetQuery.isBlank()) {
+            results.clear()
+            searchStatus = LocationSearchStatus.IDLE
+            return
+        }
+        searchStatus = LocationSearchStatus.SEARCHING
+        searchJob = scope.launch {
+            if (!immediate) {
+                delay(450)
+            }
+            when (val outcome = searchGeoNamesLocations(context, targetQuery, maxResults = 5)) {
+                is GeoSearchResult.Success -> {
+                    results.clear()
+                    results.addAll(outcome.items)
+                    searchStatus = if (outcome.items.isEmpty()) {
+                        LocationSearchStatus.EMPTY
+                    } else {
+                        LocationSearchStatus.RESULTS
+                    }
+                }
+                GeoSearchResult.Offline -> {
+                    results.clear()
+                    searchStatus = LocationSearchStatus.OFFLINE
+                }
+                GeoSearchResult.Error -> {
+                    results.clear()
+                    searchStatus = LocationSearchStatus.ERROR
+                }
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
-        if (query.isNotBlank()) {
-            isSearching = true
-            results.clear()
-            results.addAll(searchGeoNamesLocations(query, maxResults = 5))
-            isSearching = false
+        if (currentLocationName.isNotBlank()) {
+            triggerSearch(currentLocationName, immediate = true)
         }
     }
 
@@ -688,10 +768,30 @@ private fun CustomLocationPickerDialog(
         modifier = Modifier.width(dialogWidth()),
         properties = DialogProperties(usePlatformDefaultWidth = false),
         title = {
-            Text(
-                text = stringResource(R.string.omnijaws_location_browse_activity_title),
-                style = MaterialTheme.typography.headlineSmallEmphasized,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.omnijaws_location_browse_activity_title),
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                    onClick = {
+                        haptics.performStepTick()
+                        onOpenFullScreenPicker()
+                    },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.OpenInFull,
+                        contentDescription = stringResource(R.string.omnijaws_open_full_picker),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         },
         text = {
             Column(
@@ -699,14 +799,16 @@ private fun CustomLocationPickerDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 52.dp),
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
@@ -728,109 +830,136 @@ private fun CustomLocationPickerDialog(
                                 value = query,
                                 onValueChange = { next ->
                                     query = next
-                                    searchJob?.cancel()
-                                    if (next.isBlank()) {
-                                        results.clear()
-                                        isSearching = false
-                                    } else {
-                                        isSearching = true
-                                        searchJob = scope.launch {
-                                            delay(450)
-                                            val found = searchGeoNamesLocations(next, maxResults = 5)
-                                            results.clear()
-                                            results.addAll(found)
-                                            isSearching = false
-                                        }
-                                    }
+                                    triggerSearch(next, immediate = false)
                                 },
                                 singleLine = true,
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 ),
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = { triggerSearch(query, immediate = true) },
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusRequester(focusRequester),
                             )
                         }
-                        if (isSearching) {
-                            ExpressiveWavyCircularProgress(
-                                size = 18.dp,
-                                strokeWidth = 2.5.dp,
-                            )
+                        if (searchStatus == LocationSearchStatus.SEARCHING) {
+                            Box(
+                                modifier = Modifier.size(48.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ExpressiveWavyCircularProgress(
+                                    size = 18.dp,
+                                    strokeWidth = 2.5.dp,
+                                )
+                            }
                         } else if (query.isNotEmpty()) {
                             IconButton(
                                 onClick = {
+                                    haptics.performStepTick()
                                     query = ""
                                     results.clear()
                                     searchJob?.cancel()
-                                    isSearching = false
+                                    searchStatus = LocationSearchStatus.IDLE
                                 },
-                                modifier = Modifier.size(24.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
+                                    contentDescription = stringResource(R.string.omnijaws_clear_search),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
                     }
                 }
 
-                if (results.isNotEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(PreferenceTokens.ItemSpacing),
-                    ) {
-                        results.forEachIndexed { index, loc ->
-                            val itemShape = preferenceShape(
-                                preferencePosition(index = index, count = results.size),
-                            )
-                            Row(
+                when (searchStatus) {
+                    LocationSearchStatus.SEARCHING -> {
+                        if (results.isEmpty()) {
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(itemShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                    .clickable {
-                                        haptics.performConfirm()
-                                        onLocationSelected(loc.city, loc.lat, loc.lon)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .padding(vertical = 24.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.LocationOn,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
+                                ExpressiveMorphLoadingIndicator(
+                                    size = 44.dp,
+                                    contained = true,
                                 )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = loc.city,
-                                        style = MaterialTheme.typography.bodyLargeEmphasized,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = loc.cityExt,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
                             }
+                        } else {
+                            DialogLocationResultsList(
+                                results = results,
+                                onSelect = { loc ->
+                                    haptics.performConfirm()
+                                    onLocationSelected(loc.city, loc.lat, loc.lon)
+                                },
+                            )
                         }
                     }
+
+                    LocationSearchStatus.RESULTS -> {
+                        DialogLocationResultsList(
+                            results = results,
+                            onSelect = { loc ->
+                                haptics.performConfirm()
+                                onLocationSelected(loc.city, loc.lat, loc.lon)
+                            },
+                        )
+                    }
+
+                    LocationSearchStatus.EMPTY -> {
+                        ExpressiveEmptyState(
+                            icon = Icons.Outlined.LocationOff,
+                            title = stringResource(R.string.omnijaws_location_no_results),
+                            description = stringResource(R.string.omnijaws_location_no_results_summary),
+                        )
+                    }
+
+                    LocationSearchStatus.OFFLINE -> {
+                        ExpressiveEmptyState(
+                            icon = Icons.Outlined.CloudOff,
+                            title = stringResource(R.string.omnijaws_location_offline),
+                            description = stringResource(R.string.omnijaws_location_offline_summary),
+                            actionLabel = stringResource(R.string.omnijaws_retry_action),
+                            onAction = { triggerSearch(query, immediate = true) },
+                            isError = true,
+                        )
+                    }
+
+                    LocationSearchStatus.ERROR -> {
+                        ExpressiveEmptyState(
+                            icon = Icons.Outlined.CloudOff,
+                            title = stringResource(R.string.omnijaws_location_search_error),
+                            description = stringResource(R.string.omnijaws_location_search_error_summary),
+                            actionLabel = stringResource(R.string.omnijaws_retry_action),
+                            onAction = { triggerSearch(query, immediate = true) },
+                            isError = true,
+                        )
+                    }
+
+                    LocationSearchStatus.IDLE -> Unit
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onOpenFullScreenPicker) {
+            ExpressiveMorphButton(
+                onClick = {
+                    if (query.isNotBlank()) {
+                        triggerSearch(query, immediate = true)
+                    } else {
+                        onOpenFullScreenPicker()
+                    }
+                },
+                selected = true,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+            ) {
                 Text(
-                    text = stringResource(R.string.omnijaws_location_query_hint),
+                    text = stringResource(R.string.omnijaws_action_search),
                     style = MaterialTheme.typography.labelLargeEmphasized,
                 )
             }
@@ -839,11 +968,62 @@ private fun CustomLocationPickerDialog(
             OutlinedButton(
                 onClick = onDismiss,
                 shape = CircleShape,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
                 Text(stringResource(android.R.string.cancel))
             }
         },
     )
+}
+
+@Composable
+private fun DialogLocationResultsList(
+    results: List<GeoLocationItem>,
+    onSelect: (GeoLocationItem) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 260.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(PreferenceTokens.ItemSpacing),
+    ) {
+        results.forEachIndexed { index, loc ->
+            val itemShape = preferenceShape(
+                preferencePosition(index = index, count = results.size),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(itemShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .clickable(role = Role.Button) { onSelect(loc) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.LocationOn,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = loc.city,
+                        style = MaterialTheme.typography.bodyLargeEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = loc.cityExt,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -932,6 +1112,7 @@ private fun EditTextPreference(
                         showDialog = false
                     },
                     shape = CircleShape,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(stringResource(android.R.string.cancel))
                 }

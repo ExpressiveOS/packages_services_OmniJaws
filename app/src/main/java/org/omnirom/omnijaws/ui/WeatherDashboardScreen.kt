@@ -13,7 +13,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(
+    ExperimentalLayoutApi::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+)
 
 package org.omnirom.omnijaws.ui
 
@@ -25,27 +28,41 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Air
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.DeviceThermostat
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Menu
@@ -64,6 +81,9 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -78,7 +98,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +111,7 @@ import com.android.axion.compose.expressive.ExpressiveMorphButton
 import com.android.axion.compose.expressive.ExpressiveMorphContainer
 import com.android.axion.compose.expressive.ExpressiveMorphLoadingIndicator
 import com.android.axion.compose.expressive.ExpressiveShapePreset
+import com.android.axion.compose.expressive.ExpressiveSnackbarHost
 import com.android.axion.compose.expressive.ExpressiveWavyCircularProgress
 import com.android.axion.compose.expressive.ExpressiveWavyLinearProgress
 import com.android.axion.compose.expressive.rememberExpressiveHaptics
@@ -115,9 +141,40 @@ fun WeatherDashboardScreen(
     iconPack: String,
     iconTheme: Int,
     getConditionIcon: (Int) -> Drawable?,
+    onDismissRefreshError: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(uiState.refreshError, uiState.refreshErrorNonce) {
+        val errorCode = uiState.refreshError ?: return@LaunchedEffect
+        val cachedWeather = uiState.weatherInfo ?: return@LaunchedEffect
+        val lastUpdated = cachedWeather.getLastUpdateTime().orEmpty()
+        val message = when {
+            errorCode == OmniJawsClient.EXTRA_ERROR_LOCATION ->
+                context.getString(R.string.omnijaws_error_location)
+            errorCode == OmniJawsClient.EXTRA_ERROR_DISABLED ->
+                context.getString(R.string.omnijaws_error_disabled)
+            lastUpdated.isNotBlank() ->
+                context.getString(R.string.omnijaws_refresh_failed_with_time, lastUpdated)
+            else ->
+                context.getString(R.string.omnijaws_refresh_failed)
+        }
+        val retryLabel = context.getString(R.string.omnijaws_retry_action)
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val result = snackbarHostState.showSnackbar(
+            message = message,
+            actionLabel = retryLabel,
+            withDismissAction = true,
+            duration = SnackbarDuration.Long,
+        )
+        onDismissRefreshError()
+        if (result == SnackbarResult.ActionPerformed) {
+            onRefresh()
+        }
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -139,72 +196,95 @@ fun WeatherDashboardScreen(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.surface,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.statusBars),
-            ) {
-                TopBar(
-                    city = uiState.weatherInfo?.city ?: "",
-                    isRefreshing = uiState.isLoading,
-                    onMenuClick = { scope.launch { drawerState.open() } },
-                    onRefreshClick = onRefresh,
-                    onSettingsClick = onSettingsClick,
-                )
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    TopBar(
+                        city = uiState.weatherInfo?.city ?: "",
+                        isRefreshing = uiState.isLoading,
+                        onMenuClick = { scope.launch { drawerState.open() } },
+                        onRefreshClick = onRefresh,
+                        onSettingsClick = onSettingsClick,
+                        modifier = Modifier.windowInsetsPadding(
+                            WindowInsets.statusBars.union(
+                                WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                            )
+                        ),
+                    )
 
-                val weatherInfo = uiState.weatherInfo
-                when {
-                    weatherInfo != null -> {
-                        RefreshIndicator(visible = uiState.isLoading)
-                        WeatherContent(
-                            weather = weatherInfo,
-                            isLoading = uiState.isLoading,
-                            iconPack = iconPack,
-                            iconTheme = iconTheme,
-                            getConditionIcon = getConditionIcon,
-                            onRefresh = onRefresh,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    uiState.isLoading -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            ExpressiveMorphLoadingIndicator(
-                                size = 56.dp,
-                                contained = true,
+                    val weatherInfo = uiState.weatherInfo
+                    when {
+                        weatherInfo != null -> {
+                            RefreshIndicator(
+                                visible = uiState.isLoading,
+                                modifier = Modifier.windowInsetsPadding(
+                                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                                ),
+                            )
+                            WeatherContent(
+                                weather = weatherInfo,
+                                isLoading = uiState.isLoading,
+                                iconPack = iconPack,
+                                iconTheme = iconTheme,
+                                getConditionIcon = getConditionIcon,
+                                onRefresh = onRefresh,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        uiState.isLoading -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .navigationBarsPadding(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                ExpressiveMorphLoadingIndicator(
+                                    size = 56.dp,
+                                    contained = true,
+                                )
+                            }
+                        }
+                        else -> {
+                            ErrorState(
+                                error = uiState.error,
+                                locationIssue = uiState.locationIssue,
+                                apiKeyMissing = uiState.apiKeyMissing,
+                                onRefresh = onRefresh,
+                                onSettingsClick = onSettingsClick,
+                                onOpenLocationSettings = onOpenLocationSettings,
+                                onRequestLocationPermission = onRequestLocationPermission,
+                                onPickLocation = onLocationClick,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
                             )
                         }
                     }
-                    else -> {
-                        ErrorState(
-                            error = uiState.error,
-                            locationIssue = uiState.locationIssue,
-                            apiKeyMissing = uiState.apiKeyMissing,
-                            onRefresh = onRefresh,
-                            onSettingsClick = onSettingsClick,
-                            onOpenLocationSettings = onOpenLocationSettings,
-                            onRequestLocationPermission = onRequestLocationPermission,
-                            onPickLocation = onLocationClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                        )
-                    }
                 }
+
+                ExpressiveSnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .windowInsetsPadding(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                        )
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun RefreshIndicator(visible: Boolean) {
+private fun RefreshIndicator(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+) {
     if (!visible) return
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 4.dp),
     ) {
@@ -240,7 +320,7 @@ private fun ErrorState(
             OmniJawsClient.EXTRA_ERROR_NETWORK -> R.string.omnijaws_error_network
             OmniJawsClient.EXTRA_ERROR_LOCATION -> R.string.omnijaws_error_location
             OmniJawsClient.EXTRA_ERROR_DISABLED -> R.string.omnijaws_error_disabled
-            else -> R.string.omnijaws_service_unkown
+            else -> R.string.omnijaws_service_unknown
         }
     }
 
@@ -251,10 +331,16 @@ private fun ErrorState(
         LocationIssue.NONE -> R.string.omnijaws_dashboard_error_subtitle
     }
 
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+    Box(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+        contentAlignment = Alignment.Center,
+    ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 32.dp),
+            modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
         ) {
             ExpressiveMorphContainer(
                 active = false,
@@ -314,7 +400,10 @@ private fun ErrorState(
                 LocationIssue.NONE -> Unit
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 ExpressiveMorphButton(
                     onClick = onRefresh,
                     selected = false,
@@ -383,7 +472,9 @@ private fun DrawerContent(
 ) {
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        windowInsets = WindowInsets.statusBars,
+        windowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.Start
+        ),
     ) {
         Spacer(modifier = Modifier.height(24.dp))
         Text(
@@ -434,16 +525,17 @@ private fun WeatherContent(
     modifier: Modifier = Modifier,
 ) {
     val providerName = providerDisplayName(weather.provider)
+    val layoutDirection = LocalLayoutDirection.current
+    val navPadding = WindowInsets.navigationBars.asPaddingValues()
+    val cutoutPadding = WindowInsets.displayCutout.asPaddingValues()
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.navigationBars),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
+            start = 16.dp + cutoutPadding.calculateStartPadding(layoutDirection),
+            end = 16.dp + cutoutPadding.calculateEndPadding(layoutDirection),
             top = 8.dp,
-            bottom = 24.dp,
+            bottom = 24.dp + navPadding.calculateBottomPadding(),
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -522,10 +614,11 @@ private fun TopBar(
     onMenuClick: () -> Unit,
     onRefreshClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val haptics = rememberExpressiveHaptics()
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -662,6 +755,12 @@ private fun WeatherSummaryHeroCard(
         ),
     )
 
+    val refreshActionLabel = stringResource(R.string.omnijaws_refresh_weather_action)
+    val refreshContentDescription = remember(weather.condition, refreshActionLabel) {
+        val cond = weather.condition?.takeIf { it.isNotBlank() }
+        if (cond != null) "$cond, $refreshActionLabel" else refreshActionLabel
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -698,7 +797,7 @@ private fun WeatherSummaryHeroCard(
                             tint = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "${today.low}\u00b0",
+                            text = "${today.low}°",
                             style = MaterialTheme.typography.bodyMediumEmphasized.withTabularNums(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -710,7 +809,7 @@ private fun WeatherSummaryHeroCard(
                             tint = MaterialTheme.colorScheme.error,
                         )
                         Text(
-                            text = "${today.high}\u00b0",
+                            text = "${today.high}°",
                             style = MaterialTheme.typography.bodyMediumEmphasized.withTabularNums(),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -727,8 +826,12 @@ private fun WeatherSummaryHeroCard(
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 onClick = onRefresh,
+                role = Role.Button,
                 modifier = Modifier
                     .size(116.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = refreshContentDescription
+                    }
                     .graphicsLayer {
                         scaleX = enterScale.value
                         scaleY = enterScale.value
@@ -745,7 +848,7 @@ private fun WeatherSummaryHeroCard(
                     icon != null -> {
                         Image(
                             painter = rememberDrawablePainter(icon),
-                            contentDescription = weather.condition,
+                            contentDescription = null,
                             modifier = Modifier.size(76.dp),
                         )
                     }
@@ -762,14 +865,30 @@ private fun WeatherSummaryHeroCard(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        Row(
+        val actualTempInt = remember(weather.temp) {
+            weather.temp?.trim()?.toFloatOrNull()?.roundToInt()
+        }
+        val feelsLikeInt = if (!weather.feelsLike.isNaN()) weather.feelsLike.roundToInt() else null
+        val showFeelsLikeChip = feelsLikeInt != null &&
+            (actualTempInt == null || feelsLikeInt != actualTempInt)
+
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (!weather.feelsLike.isNaN()) {
+            if (showFeelsLikeChip && feelsLikeInt != null) {
                 WeatherMetricChip(
                     icon = Icons.Outlined.DeviceThermostat,
-                    text = "${weather.feelsLike.roundToInt()}${weather.tempUnits ?: ""}",
+                    text = stringResource(
+                        R.string.omnijaws_feels_like_chip,
+                        "$feelsLikeInt${weather.tempUnits ?: ""}",
+                    ),
+                )
+            } else if (!weather.pressure.isNaN()) {
+                WeatherMetricChip(
+                    icon = Icons.Outlined.Compress,
+                    text = "${weather.pressure.roundToInt()} ${stringResource(R.string.omnijaws_unit_hpa)}",
                 )
             }
             if (!weather.windSpeed.isNullOrBlank()) {

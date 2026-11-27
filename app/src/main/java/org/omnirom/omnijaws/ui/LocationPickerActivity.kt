@@ -18,7 +18,10 @@
 package org.omnirom.omnijaws.ui
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.text.TextUtils
@@ -31,17 +34,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Close
@@ -64,8 +73,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.android.axion.compose.expressive.ExpressiveEmptyState
 import com.android.axion.compose.expressive.ExpressiveMorphContainer
 import com.android.axion.compose.expressive.ExpressiveMorphLoadingIndicator
 import com.android.axion.compose.expressive.ExpressiveShapePreset
@@ -129,18 +141,68 @@ internal data class GeoLocationItem(
     val lon: Double,
 )
 
+internal sealed interface GeoSearchResult {
+    data class Success(val items: List<GeoLocationItem>) : GeoSearchResult
+    data object Offline : GeoSearchResult
+    data object Error : GeoSearchResult
+}
+
+internal enum class LocationSearchStatus {
+    IDLE,
+    SEARCHING,
+    RESULTS,
+    EMPTY,
+    OFFLINE,
+    ERROR,
+}
+
 @Composable
 private fun LocationPickerScreen(
     onBack: () -> Unit,
     onLocationSelected: (name: String, lat: Double, lon: Double) -> Unit,
 ) {
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
-    var isSearching by remember { mutableStateOf(false) }
+    var searchStatus by remember { mutableStateOf(LocationSearchStatus.IDLE) }
     val results = remember { mutableStateListOf<GeoLocationItem>() }
     val scope = rememberCoroutineScope()
     var searchJob by remember { mutableStateOf<Job?>(null) }
     val focusRequester = remember { FocusRequester() }
     val haptics = rememberExpressiveHaptics()
+
+    fun triggerSearch(targetQuery: String, immediate: Boolean = false) {
+        searchJob?.cancel()
+        if (targetQuery.isBlank()) {
+            results.clear()
+            searchStatus = LocationSearchStatus.IDLE
+            return
+        }
+        searchStatus = LocationSearchStatus.SEARCHING
+        searchJob = scope.launch {
+            if (!immediate) {
+                delay(450)
+            }
+            when (val outcome = searchGeoNamesLocations(context, targetQuery)) {
+                is GeoSearchResult.Success -> {
+                    results.clear()
+                    results.addAll(outcome.items)
+                    searchStatus = if (outcome.items.isEmpty()) {
+                        LocationSearchStatus.EMPTY
+                    } else {
+                        LocationSearchStatus.RESULTS
+                    }
+                }
+                GeoSearchResult.Offline -> {
+                    results.clear()
+                    searchStatus = LocationSearchStatus.OFFLINE
+                }
+                GeoSearchResult.Error -> {
+                    results.clear()
+                    searchStatus = LocationSearchStatus.ERROR
+                }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
@@ -154,20 +216,23 @@ private fun LocationPickerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .imePadding()
                 .verticalScroll(rememberScrollState())
+                .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 52.dp),
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .padding(start = 18.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -189,36 +254,32 @@ private fun LocationPickerScreen(
                             value = query,
                             onValueChange = { newQuery ->
                                 query = newQuery
-                                searchJob?.cancel()
-                                if (newQuery.isBlank()) {
-                                    results.clear()
-                                    isSearching = false
-                                } else {
-                                    isSearching = true
-                                    searchJob = scope.launch {
-                                        delay(450)
-                                        val found = searchGeoNamesLocations(newQuery)
-                                        results.clear()
-                                        results.addAll(found)
-                                        isSearching = false
-                                    }
-                                }
+                                triggerSearch(newQuery, immediate = false)
                             },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 color = MaterialTheme.colorScheme.onSurface,
                             ),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = { triggerSearch(query, immediate = true) },
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRequester(focusRequester),
                         )
                     }
-                    if (isSearching) {
-                        ExpressiveWavyCircularProgress(
-                            size = 20.dp,
-                            strokeWidth = 2.5.dp,
-                        )
+                    if (searchStatus == LocationSearchStatus.SEARCHING) {
+                        Box(
+                            modifier = Modifier.size(48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ExpressiveWavyCircularProgress(
+                                size = 20.dp,
+                                strokeWidth = 2.5.dp,
+                            )
+                        }
                     } else if (query.isNotEmpty()) {
                         IconButton(
                             onClick = {
@@ -226,76 +287,130 @@ private fun LocationPickerScreen(
                                 query = ""
                                 results.clear()
                                 searchJob?.cancel()
-                                isSearching = false
+                                searchStatus = LocationSearchStatus.IDLE
                             },
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                                contentDescription = stringResource(R.string.omnijaws_clear_search),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
                 }
             }
 
-            if (isSearching && results.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 36.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ExpressiveMorphLoadingIndicator(
-                        size = 48.dp,
-                        contained = true,
-                    )
-                }
-            } else if (results.isNotEmpty()) {
-                PreferenceGroup(title = stringResource(R.string.omnijaws_weather_custom_location_title)) {
-                    results.forEach { location ->
-                        item {
-                            ClickablePreference(
-                                title = location.city,
-                                summary = location.cityExt,
-                                icon = Icons.Outlined.LocationOn,
-                                onClick = {
-                                    haptics.performConfirm()
-                                    onLocationSelected(location.city, location.lat, location.lon)
-                                },
+            when (searchStatus) {
+                LocationSearchStatus.SEARCHING -> {
+                    if (results.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 36.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ExpressiveMorphLoadingIndicator(
+                                size = 48.dp,
+                                contained = true,
                             )
+                        }
+                    } else {
+                        PreferenceGroup(title = stringResource(R.string.omnijaws_weather_custom_location_title)) {
+                            results.forEach { location ->
+                                item {
+                                    ClickablePreference(
+                                        title = location.city,
+                                        summary = location.cityExt,
+                                        icon = Icons.Outlined.LocationOn,
+                                        onClick = {
+                                            haptics.performConfirm()
+                                            onLocationSelected(location.city, location.lat, location.lon)
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            } else if (query.isBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 48.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        ExpressiveMorphContainer(
-                            active = false,
-                            inactivePreset = ExpressiveShapePreset.COOKIE_9,
-                            activePreset = ExpressiveShapePreset.SOFT_BURST,
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(64.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.LocationOn,
-                                contentDescription = null,
-                                modifier = Modifier.size(30.dp),
+
+                LocationSearchStatus.RESULTS -> {
+                    PreferenceGroup(title = stringResource(R.string.omnijaws_weather_custom_location_title)) {
+                        results.forEach { location ->
+                            item {
+                                ClickablePreference(
+                                    title = location.city,
+                                    summary = location.cityExt,
+                                    icon = Icons.Outlined.LocationOn,
+                                    onClick = {
+                                        haptics.performConfirm()
+                                        onLocationSelected(location.city, location.lat, location.lon)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                LocationSearchStatus.EMPTY -> {
+                    ExpressiveEmptyState(
+                        icon = Icons.Outlined.LocationOff,
+                        title = stringResource(R.string.omnijaws_location_no_results),
+                        description = stringResource(R.string.omnijaws_location_no_results_summary),
+                    )
+                }
+
+                LocationSearchStatus.OFFLINE -> {
+                    ExpressiveEmptyState(
+                        icon = Icons.Outlined.CloudOff,
+                        title = stringResource(R.string.omnijaws_location_offline),
+                        description = stringResource(R.string.omnijaws_location_offline_summary),
+                        actionLabel = stringResource(R.string.omnijaws_retry_action),
+                        onAction = { triggerSearch(query, immediate = true) },
+                        isError = true,
+                    )
+                }
+
+                LocationSearchStatus.ERROR -> {
+                    ExpressiveEmptyState(
+                        icon = Icons.Outlined.CloudOff,
+                        title = stringResource(R.string.omnijaws_location_search_error),
+                        description = stringResource(R.string.omnijaws_location_search_error_summary),
+                        actionLabel = stringResource(R.string.omnijaws_retry_action),
+                        onAction = { triggerSearch(query, immediate = true) },
+                        isError = true,
+                    )
+                }
+
+                LocationSearchStatus.IDLE -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            ExpressiveMorphContainer(
+                                active = false,
+                                inactivePreset = ExpressiveShapePreset.COOKIE_9,
+                                activePreset = ExpressiveShapePreset.SOFT_BURST,
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(64.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.LocationOn,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = stringResource(R.string.omnijaws_location_query_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = stringResource(R.string.omnijaws_location_query_hint),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }
@@ -303,11 +418,21 @@ private fun LocationPickerScreen(
     }
 }
 
+internal fun isNetworkAvailable(context: Context): Boolean {
+    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}
+
 internal suspend fun searchGeoNamesLocations(
+    context: Context,
     input: String,
     maxResults: Int = 6,
-): List<GeoLocationItem> = withContext(Dispatchers.IO) {
-    val results = mutableListOf<GeoLocationItem>()
+): GeoSearchResult = withContext(Dispatchers.IO) {
+    if (!isNetworkAvailable(context)) {
+        return@withContext GeoSearchResult.Offline
+    }
     try {
         val lang = Locale.getDefault().language.replaceFirst("_", "-")
         val url = String.format(
@@ -315,8 +440,18 @@ internal suspend fun searchGeoNamesLocations(
             Uri.encode(input.trim()),
             lang,
         )
-        val response = NetworkUtils.downloadUrlMemoryAsString(url) ?: return@withContext results
-        val jsonResults = JSONObject(response).getJSONArray("geonames")
+        val response = NetworkUtils.downloadUrlMemoryAsString(url)
+            ?: return@withContext if (!isNetworkAvailable(context)) {
+                GeoSearchResult.Offline
+            } else {
+                GeoSearchResult.Error
+            }
+        val json = JSONObject(response)
+        if (!json.has("geonames")) {
+            return@withContext GeoSearchResult.Error
+        }
+        val jsonResults = json.getJSONArray("geonames")
+        val results = mutableListOf<GeoLocationItem>()
         val seen = mutableSetOf<String>()
 
         for (i in 0 until jsonResults.length()) {
@@ -339,8 +474,9 @@ internal suspend fun searchGeoNamesLocations(
                 if (results.size >= maxResults) break
             }
         }
+        GeoSearchResult.Success(results)
     } catch (e: Exception) {
         Log.e("LocationPicker", "Search failed for: $input", e)
+        if (!isNetworkAvailable(context)) GeoSearchResult.Offline else GeoSearchResult.Error
     }
-    results
 }

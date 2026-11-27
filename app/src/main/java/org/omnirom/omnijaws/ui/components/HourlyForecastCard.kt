@@ -19,10 +19,10 @@ package org.omnirom.omnijaws.ui.components
 
 import android.graphics.drawable.Drawable
 import android.text.format.DateFormat
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -168,7 +169,7 @@ private fun HourlyItem(
         if (hourly.conditionCode < 0) null else getConditionIcon(hourly.conditionCode)
     }
     val tempText = remember(hourly.temperature) {
-        if (hourly.temperature.isFinite()) "${hourly.temperature.roundToInt()}\u00b0" else "\u2013"
+        if (hourly.temperature.isFinite()) "${hourly.temperature.roundToInt()}°" else "–"
     }
 
     Column(
@@ -217,27 +218,38 @@ private fun TemperatureGraph(
     val itemWidthPx = with(density) { ITEM_WIDTH.toPx() }
     val cellStepPx = with(density) { (ITEM_WIDTH + ITEM_SPACING).toPx() }
 
-    Canvas(modifier = modifier) {
-        val finite = temps.filter { it.isFinite() }
-        if (finite.size < 2) return@Canvas
+    Box(
+        modifier = modifier.drawWithCache {
+            val finite = temps.filter { it.isFinite() }
+            if (finite.size < 2) {
+                return@drawWithCache onDrawBehind {}
+            }
 
-        val minTemp = finite.min()
-        val maxTemp = finite.max()
-        val range = (maxTemp - minTemp).coerceAtLeast(1f)
-        val paddingY = GRAPH_VERTICAL_PADDING.toPx()
+            val minTemp = finite.min()
+            val maxTemp = finite.max()
+            val range = (maxTemp - minTemp).coerceAtLeast(1f)
+            val paddingY = GRAPH_VERTICAL_PADDING.toPx()
 
-        val path = Path()
-        temps.forEachIndexed { index, temp ->
-            if (!temp.isFinite()) return@forEachIndexed
-            val x = index * cellStepPx + itemWidthPx / 2f
-            val y = paddingY + (1f - (temp - minTemp) / range) * (size.height - 2 * paddingY)
-            if (path.isEmpty) path.moveTo(x, y) else path.lineTo(x, y)
-        }
+            val cachedPath = Path()
+            temps.forEachIndexed { index, temp ->
+                if (!temp.isFinite()) return@forEachIndexed
+                val x = index * cellStepPx + itemWidthPx / 2f
+                val y = paddingY + (1f - (temp - minTemp) / range) * (size.height - 2 * paddingY)
+                if (cachedPath.isEmpty) cachedPath.moveTo(x, y) else cachedPath.lineTo(x, y)
+            }
+            val cachedStroke = Stroke(
+                width = 2.5.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            )
 
-        drawPath(
-            path = path,
-            color = lineColor,
-            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-    }
+            onDrawBehind {
+                drawPath(
+                    path = cachedPath,
+                    color = lineColor,
+                    style = cachedStroke,
+                )
+            }
+        },
+    )
 }
