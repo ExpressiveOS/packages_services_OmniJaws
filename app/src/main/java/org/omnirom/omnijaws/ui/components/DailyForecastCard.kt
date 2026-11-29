@@ -54,12 +54,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -87,7 +89,7 @@ fun DailyForecastCard(
     iconTheme: Int,
     getConditionIcon: (Int) -> Drawable?,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val reducedMotion = rememberExpressiveReducedMotion()
     val haptics = rememberExpressiveHaptics()
 
@@ -218,6 +220,8 @@ private fun BoxToggleRow(
                 },
                 style = MaterialTheme.typography.labelLargeEmphasized,
                 color = MaterialTheme.colorScheme.primary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             Icon(
                 imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -248,69 +252,147 @@ private fun DailyForecastRow(
         formatDayName(forecast.date, isToday, todayLabel)
     }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = dayName,
-            style = if (isToday) {
-                MaterialTheme.typography.bodyLargeEmphasized
-            } else {
-                MaterialTheme.typography.bodyLarge
-            },
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(min = 56.dp),
-        )
+    val fontScale = LocalDensity.current.fontScale
+    val tempMinWidth = (44f * fontScale.coerceIn(1f, 2f)).dp
+    val dayStyle = if (isToday) {
+        MaterialTheme.typography.bodyLargeEmphasized
+    } else {
+        MaterialTheme.typography.bodyLarge
+    }
 
-        Spacer(modifier = Modifier.width(8.dp))
-
-        if (icon != null) {
-            Image(
-                painter = rememberDrawablePainter(icon),
-                contentDescription = forecast.condition,
-                modifier = Modifier.size(24.dp),
-            )
-        } else {
-            Spacer(modifier = Modifier.size(24.dp))
-        }
-
-        Spacer(modifier = Modifier.width(12.dp))
-
-        Text(
-            text = "${forecast.low}°",
-            style = MaterialTheme.typography.bodyMedium.withTabularNums(),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            textAlign = TextAlign.End,
-            modifier = Modifier.width(44.dp),
-        )
-
-        TemperatureBar(
-            low = forecast.low?.toFloatOrNull() ?: 0f,
-            high = forecast.high?.toFloatOrNull() ?: 0f,
-            globalMin = globalMin,
-            globalMax = globalMax,
-            currentTemp = currentTemp,
+    if (fontScale >= 1.5f) {
+        Column(
             modifier = Modifier
-                .weight(1f)
-                .height(6.dp)
-                .padding(horizontal = 8.dp),
-        )
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = dayName,
+                    style = dayStyle,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (icon != null) {
+                    Image(
+                        painter = rememberDrawablePainter(icon),
+                        contentDescription = forecast.condition,
+                        modifier = Modifier.size(24.dp),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.size(24.dp))
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${forecast.low}°",
+                    style = MaterialTheme.typography.bodyMedium.withTabularNums(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.widthIn(min = tempMinWidth),
+                )
+                TemperatureBar(
+                    low = forecast.low?.toFloatOrNull() ?: 0f,
+                    high = forecast.high?.toFloatOrNull() ?: 0f,
+                    globalMin = globalMin,
+                    globalMax = globalMax,
+                    currentTemp = currentTemp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(6.dp)
+                        .padding(horizontal = 8.dp),
+                )
+                Text(
+                    text = "${forecast.high}°",
+                    style = MaterialTheme.typography.bodyMediumEmphasized.withTabularNums(),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.widthIn(min = tempMinWidth),
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = dayName,
+                style = dayStyle,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(min = 56.dp),
+            )
 
-        Text(
-            text = "${forecast.high}°",
-            style = MaterialTheme.typography.bodyMediumEmphasized.withTabularNums(),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            textAlign = TextAlign.End,
-            modifier = Modifier.width(44.dp),
-        )
+            Spacer(modifier = Modifier.width(8.dp))
+
+            if (icon != null) {
+                Image(
+                    painter = rememberDrawablePainter(icon),
+                    contentDescription = forecast.condition,
+                    modifier = Modifier.size(24.dp),
+                )
+            } else {
+                Spacer(modifier = Modifier.size(24.dp))
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Text(
+                text = "${forecast.low}°",
+                style = MaterialTheme.typography.bodyMedium.withTabularNums(),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(min = tempMinWidth),
+            )
+
+            TemperatureBar(
+                low = forecast.low?.toFloatOrNull() ?: 0f,
+                high = forecast.high?.toFloatOrNull() ?: 0f,
+                globalMin = globalMin,
+                globalMax = globalMax,
+                currentTemp = currentTemp,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(6.dp)
+                    .padding(horizontal = 8.dp),
+            )
+
+            Text(
+                text = "${forecast.high}°",
+                style = MaterialTheme.typography.bodyMediumEmphasized.withTabularNums(),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(min = tempMinWidth),
+            )
+        }
     }
 }
 

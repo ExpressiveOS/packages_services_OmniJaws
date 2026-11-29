@@ -123,7 +123,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx)
         if (value == prefs.getString(Config.PREF_KEY_PROVIDER, "1")) return
         WeatherUpdateService.ensureDataSourceRecorded(ctx)
-        prefs.edit().putString(Config.PREF_KEY_PROVIDER, value).commit()
+        prefs.edit().putString(Config.PREF_KEY_PROVIDER, value).apply()
         _uiState.value = _uiState.value.copy(provider = value)
         forceUpdate()
     }
@@ -140,7 +140,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(ctx)
         prefs.edit().putString(Config.PREF_KEY_UPDATE_INTERVAL, value).apply()
         _uiState.value = _uiState.value.copy(updateInterval = value)
-        scheduleUpdate()
+        if (Config.isEnabled(ctx)) {
+            WeatherUpdateService.scheduleUpdatePeriodic(ctx)
+        }
     }
 
     fun setCustomLocation(enabled: Boolean) {
@@ -168,7 +170,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             iconPack = value,
             iconPackSupportsTheming = IconPack.supportsThemes(ctx),
         )
-        scheduleUpdate()
+        WeatherAppWidgetProvider.updateAllWidgets(ctx)
+        WeatherUpdateService.notifyWeatherChanged(ctx)
+        refreshUpdateStatus()
     }
 
     fun setIconTheme(value: String) {
@@ -209,11 +213,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun onBackgroundPermissionResult() {
         val granted = hasBackgroundLocationPermission()
         _uiState.value = _uiState.value.copy(hasBackgroundLocationPermission = granted)
-        if (granted && !_uiState.value.customLocation) scheduleUpdate()
+        if (granted && !_uiState.value.customLocation && Config.isEnabled(ctx)) {
+            scheduleUpdate()
+        }
     }
 
     fun forceUpdate() {
-        if (!_uiState.value.enabled) return
+        if (!_uiState.value.enabled || !Config.isEnabled(ctx)) return
         _uiState.update { it.copy(isUpdating = true) }
         scheduleUpdate()
         updateTimeoutJob?.cancel()
@@ -252,6 +258,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             PackageManager.PERMISSION_GRANTED
 
     private fun scheduleUpdate() {
+        if (!Config.isEnabled(ctx)) return
         WeatherUpdateService.scheduleUpdateNow(ctx)
     }
 

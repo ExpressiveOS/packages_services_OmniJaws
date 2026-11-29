@@ -115,7 +115,7 @@ public class Config {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
 
-        prefs.edit().putString(PREF_KEY_LOCATION_ID, id).commit();
+        prefs.edit().putString(PREF_KEY_LOCATION_ID, id).apply();
     }
 
     public static String getLocationName(Context context) {
@@ -129,7 +129,7 @@ public class Config {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
 
-        prefs.edit().putString(PREF_KEY_LOCATION_NAME, name).commit();
+        prefs.edit().putString(PREF_KEY_LOCATION_NAME, name).apply();
     }
 
     public static WeatherInfo getWeatherData(Context context) {
@@ -138,8 +138,7 @@ public class Config {
 
         String str = prefs.getString(PREF_KEY_WEATHER_DATA, null);
         if (str != null) {
-            WeatherInfo data = WeatherInfo.fromSerializedString(context, str);
-            return data;
+            return WeatherInfo.fromSerializedString(context, str);
         }
         return null;
     }
@@ -148,16 +147,20 @@ public class Config {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
 
-        prefs.edit().putString(PREF_KEY_WEATHER_DATA, data.toSerializedString()).commit();
-        prefs.edit().putLong(PREF_KEY_LAST_UPDATE, System.currentTimeMillis()).commit();
+        prefs.edit()
+                .putString(PREF_KEY_WEATHER_DATA, data.toSerializedString())
+                .putLong(PREF_KEY_LAST_UPDATE, System.currentTimeMillis())
+                .apply();
     }
 
     public static void clearWeatherData(Context context) {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
 
-        prefs.edit().remove(PREF_KEY_WEATHER_DATA).commit();
-        prefs.edit().remove(PREF_KEY_LAST_UPDATE).commit();
+        prefs.edit()
+                .remove(PREF_KEY_WEATHER_DATA)
+                .remove(PREF_KEY_LAST_UPDATE)
+                .apply();
     }
 
     public static long getLastUpdateTime(Context context) {
@@ -171,7 +174,7 @@ public class Config {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
 
-        prefs.edit().putLong(PREF_KEY_LAST_UPDATE, 0).commit();
+        prefs.edit().putLong(PREF_KEY_LAST_UPDATE, 0).apply();
     }
 
     public static boolean isEnabled(Context context) {
@@ -185,7 +188,8 @@ public class Config {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
 
-        return prefs.edit().putBoolean(PREF_KEY_ENABLE, value).commit();
+        prefs.edit().putBoolean(PREF_KEY_ENABLE, value).apply();
+        return true;
     }
 
     public static int getUpdateInterval(Context context) {
@@ -193,7 +197,11 @@ public class Config {
                 .getDefaultSharedPreferences(context);
 
         String valueString = prefs.getString(PREF_KEY_UPDATE_INTERVAL, "2");
-        return Integer.valueOf(valueString);
+        try {
+            return Math.max(1, Integer.parseInt(valueString));
+        } catch (NumberFormatException e) {
+            return 2;
+        }
     }
 
     public static String getIconPack(Context context) {
@@ -207,7 +215,7 @@ public class Config {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
 
-        prefs.edit().putString(PREF_KEY_ICON_PACK, normalizeIconPack(value)).commit();
+        prefs.edit().putString(PREF_KEY_ICON_PACK, normalizeIconPack(value)).apply();
         WeatherContentProvider.notifySettingsChanged(context);
     }
 
@@ -221,7 +229,7 @@ public class Config {
     public static int getIconTheme(Context context) {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
-        
+
         return prefs.getInt(PREF_KEY_ICON_THEME, IconProvider.ICON_THEME_DEFAULT);
     }
 
@@ -229,7 +237,7 @@ public class Config {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
 
-        prefs.edit().putInt(PREF_KEY_ICON_THEME, value).commit();
+        prefs.edit().putInt(PREF_KEY_ICON_THEME, value).apply();
         WeatherContentProvider.notifySettingsChanged(context);
     }
 
@@ -244,15 +252,14 @@ public class Config {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
 
-        prefs.edit().putBoolean(PREF_KEY_UPDATE_ERROR, value).commit();
+        prefs.edit().putBoolean(PREF_KEY_UPDATE_ERROR, value).apply();
     }
 
     public static boolean isSetupDone(Context context) {
-        if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-                == PackageManager.PERMISSION_GRANTED) {
-            return true;
-        }
-        return false;
+        return context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                        == PackageManager.PERMISSION_GRANTED
+                || context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        == PackageManager.PERMISSION_GRANTED;
     }
 
     public static String getOwmKey(Context context) {
@@ -287,7 +294,7 @@ public class Config {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
 
-        prefs.edit().putBoolean(PREF_KEY_HISTORY, value).commit();
+        prefs.edit().putBoolean(PREF_KEY_HISTORY, value).apply();
     }
 
     public static int getHistorySize(Context context) {
@@ -301,6 +308,6 @@ public class Config {
         SharedPreferences prefs = PreferenceManager
                 .getDefaultSharedPreferences(context);
 
-        prefs.edit().putInt(PREF_KEY_HISTORY_SIZE, value).commit();
+        prefs.edit().putInt(PREF_KEY_HISTORY_SIZE, value).apply();
     }
 }

@@ -57,6 +57,7 @@ class WidgetConfigureViewModel(application: Application) : AndroidViewModel(appl
     }
 
     fun setColorTheme(value: String) {
+        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
         prefs.edit()
             .putInt(WidgetConfig.KEY_COLOR_THEME + "_" + appWidgetId, value.toInt())
             .apply()
@@ -65,16 +66,19 @@ class WidgetConfigureViewModel(application: Application) : AndroidViewModel(appl
     }
 
     fun setBgTransparency(value: String) {
+        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
         prefs.edit()
             .putInt(WidgetConfig.KEY_BG_TRANS + "_" + appWidgetId, value.toInt())
             .apply()
         _uiState.update { it.copy(bgTransparency = value) }
+        WeatherAppWidgetProvider.updateAfterConfigure(context, appWidgetId)
     }
 
     fun setIconTheme(value: String) {
+        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
         prefs.edit()
             .putInt(WidgetConfig.KEY_ICON_THEME + "_" + appWidgetId, value.toInt())
-            .commit()
+            .apply()
         _uiState.update { it.copy(iconTheme = value) }
         WeatherAppWidgetProvider.updateAfterConfigure(context, appWidgetId)
     }

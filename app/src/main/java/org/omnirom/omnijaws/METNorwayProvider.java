@@ -11,14 +11,14 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.omnirom.omnijaws.WeatherInfo.DayForecast;
 
-import java.text.ParseException;
-import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.HashMap;
 import java.util.Locale;
-
-import java.util.TimeZone;
 
 public class METNorwayProvider extends AbstractWeatherProvider {
     private static final String TAG = "METNorwayProvider";
@@ -34,12 +34,13 @@ public class METNorwayProvider extends AbstractWeatherProvider {
             "next_1_hours", "next_6_hours", "next_12_hours"
     };
 
-    private static final SimpleDateFormat gmt0Format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
-    private static final SimpleDateFormat userTimeZoneFormat = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+    private static final DateTimeFormatter DAY_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US);
+    private static final DateTimeFormatter LOCAL_ISO_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
 
     public METNorwayProvider(Context context) {
         super(context);
-        initTimeZoneFormat();
     }
 
     public WeatherInfo getLocationWeather(Location location, boolean metric) {
@@ -124,9 +125,7 @@ public class METNorwayProvider extends AbstractWeatherProvider {
             throw new JSONException("Empty forecasts array");
         }
 
-        Calendar calendar = Calendar.getInstance();
-        calendar.add(Calendar.DATE, -1);
-        String yesterday = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(calendar.getTime());
+        String yesterday = LocalDate.now().minusDays(1).format(DAY_FORMATTER);
 
         int whileIndex = 0;
 
@@ -278,10 +277,8 @@ public class METNorwayProvider extends AbstractWeatherProvider {
                 String timeStr = entry.getString("time");
                 long ts;
                 try {
-                    synchronized (gmt0Format) {
-                        ts = gmt0Format.parse(timeStr).getTime();
-                    }
-                } catch (ParseException | NullPointerException e) {
+                    ts = Instant.parse(timeStr).toEpochMilli();
+                } catch (DateTimeParseException | NullPointerException e) {
                     ts = System.currentTimeMillis();
                 }
 
@@ -403,17 +400,14 @@ public class METNorwayProvider extends AbstractWeatherProvider {
         return SYMBOL_CODE_MAPPING.getOrDefault(condition, 0);
     }
 
-    private void initTimeZoneFormat() {
-        gmt0Format.setTimeZone(TimeZone.getTimeZone("GMT"));
-        userTimeZoneFormat.setTimeZone(TimeZone.getDefault());
-    }
-
     private String convertTimeZone(String tmp) {
+        if (tmp == null) {
+            return "";
+        }
         try {
-            synchronized (gmt0Format) {
-                return userTimeZoneFormat.format(gmt0Format.parse(tmp));
-            }
-        } catch (ParseException | NullPointerException e) {
+            return LOCAL_ISO_FORMATTER.format(
+                    Instant.parse(tmp).atZone(ZoneId.systemDefault()));
+        } catch (DateTimeParseException e) {
             return tmp;
         }
     }

@@ -99,6 +99,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -761,34 +762,85 @@ private fun WeatherSummaryHeroCard(
         if (cond != null) "$cond, $refreshActionLabel" else refreshActionLabel
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(PreferenceTokens.CornerRadiusOuter))
-            .background(heroBrush)
-            .padding(22.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+    val fontScale = LocalDensity.current.fontScale
+    val stackHero = fontScale >= 1.5f
+
+    val heroBadge: @Composable (Boolean) -> Unit = { compact ->
+        val badgeSize = if (compact) 80.dp else 116.dp
+        val loaderSize = if (compact) 40.dp else 56.dp
+        val iconSize = if (compact) 52.dp else 76.dp
+        val fallbackSize = if (compact) 36.dp else 52.dp
+        ExpressiveMorphContainer(
+            active = !isLoading,
+            inactivePreset = ExpressiveShapePreset.SQUIRCLE,
+            activePreset = ExpressiveShapePreset.COOKIE_9,
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            onClick = onRefresh,
+            role = Role.Button,
+            modifier = Modifier
+                .size(badgeSize)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = refreshContentDescription
+                }
+                .graphicsLayer {
+                    scaleX = enterScale.value
+                    scaleY = enterScale.value
+                    alpha = enterAlpha.value
+                },
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "${weather.temp ?: "--"}${weather.tempUnits ?: ""}",
-                    style = MaterialTheme.typography.displayLargeEmphasized.withTabularNums(),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = weather.condition ?: "",
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                )
-                if (today != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
+            when {
+                isLoading -> {
+                    ExpressiveMorphLoadingIndicator(
+                        size = loaderSize,
+                        contained = false,
+                    )
+                }
+                icon != null -> {
+                    Image(
+                        painter = rememberDrawablePainter(icon),
+                        contentDescription = null,
+                        modifier = Modifier.size(iconSize),
+                    )
+                }
+                else -> {
+                    Icon(
+                        imageVector = Icons.Outlined.Cloud,
+                        contentDescription = null,
+                        modifier = Modifier.size(fallbackSize),
+                    )
+                }
+            }
+        }
+    }
+
+    val heroTempContent: @Composable (Modifier) -> Unit = { colModifier ->
+        Column(modifier = colModifier) {
+            Text(
+                text = "${weather.temp ?: "--"}${weather.tempUnits ?: ""}",
+                style = (if (stackHero) {
+                    MaterialTheme.typography.displaySmallEmphasized
+                } else {
+                    MaterialTheme.typography.displayLargeEmphasized
+                }).withTabularNums(),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = weather.condition ?: "",
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (today != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Outlined.ArrowDownward,
@@ -800,8 +852,11 @@ private fun WeatherSummaryHeroCard(
                             text = "${today.low}°",
                             style = MaterialTheme.typography.bodyMediumEmphasized.withTabularNums(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Outlined.ArrowUpward,
                             contentDescription = stringResource(R.string.omnijaws_temperature_high),
@@ -812,54 +867,39 @@ private fun WeatherSummaryHeroCard(
                             text = "${today.high}°",
                             style = MaterialTheme.typography.bodyMediumEmphasized.withTabularNums(),
                             color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
             }
+        }
+    }
 
-            Spacer(modifier = Modifier.width(16.dp))
-
-            ExpressiveMorphContainer(
-                active = !isLoading,
-                inactivePreset = ExpressiveShapePreset.SQUIRCLE,
-                activePreset = ExpressiveShapePreset.COOKIE_9,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                onClick = onRefresh,
-                role = Role.Button,
-                modifier = Modifier
-                    .size(116.dp)
-                    .semantics(mergeDescendants = true) {
-                        contentDescription = refreshContentDescription
-                    }
-                    .graphicsLayer {
-                        scaleX = enterScale.value
-                        scaleY = enterScale.value
-                        alpha = enterAlpha.value
-                    },
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(PreferenceTokens.CornerRadiusOuter))
+            .background(heroBrush)
+            .padding(22.dp),
+    ) {
+        if (stackHero) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                when {
-                    isLoading -> {
-                        ExpressiveMorphLoadingIndicator(
-                            size = 56.dp,
-                            contained = false,
-                        )
-                    }
-                    icon != null -> {
-                        Image(
-                            painter = rememberDrawablePainter(icon),
-                            contentDescription = null,
-                            modifier = Modifier.size(76.dp),
-                        )
-                    }
-                    else -> {
-                        Icon(
-                            imageVector = Icons.Outlined.Cloud,
-                            contentDescription = null,
-                            modifier = Modifier.size(52.dp),
-                        )
-                    }
-                }
+                heroBadge(true)
+                heroTempContent(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                heroTempContent(Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(16.dp))
+                heroBadge(false)
             }
         }
 

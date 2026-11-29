@@ -10,7 +10,9 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.Looper
 import android.util.Log
 import android.util.SizeF
 import android.util.TypedValue
@@ -20,6 +22,8 @@ import android.widget.RemoteViews
 import androidx.preference.PreferenceManager
 
 import com.android.internal.util.android.OmniJawsClient
+
+import kotlinx.coroutines.launch
 
 import org.omnirom.omnijaws.Config
 import org.omnirom.omnijaws.R
@@ -45,11 +49,23 @@ class WeatherPebbleAppWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        val action = intent.action
-        if (Intent.ACTION_CONFIGURATION_CHANGED == action
-            || Intent.ACTION_LOCALE_CHANGED == action
-        ) {
-            updateAllWidgets(context)
+        if (Intent.ACTION_LOCALE_CHANGED == intent.action) {
+            val pendingResult = goAsync()
+            val appContext = context.applicationContext
+            WeatherAppWidgetProvider.widgetScope.launch {
+                try {
+                    val appWidgetManager = AppWidgetManager.getInstance(appContext)
+                    if (appWidgetManager != null) {
+                        val ids = appWidgetManager.getAppWidgetIds(
+                            ComponentName(appContext, WeatherPebbleAppWidgetProvider::class.java)
+                        )
+                        updateWidgetsSync(appContext, appWidgetManager, ids)
+                    }
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+            return
         }
         super.onReceive(context, intent)
     }
@@ -57,8 +73,15 @@ class WeatherPebbleAppWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
         context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray
     ) {
-        for (appWidgetId in appWidgetIds) {
-            updateWeather(context, appWidgetManager, appWidgetId)
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        val ids = appWidgetIds.copyOf()
+        WeatherAppWidgetProvider.widgetScope.launch {
+            try {
+                updateWidgetsSync(appContext, appWidgetManager, ids)
+            } finally {
+                pendingResult.finish()
+            }
         }
     }
 
@@ -66,7 +89,15 @@ class WeatherPebbleAppWidgetProvider : AppWidgetProvider() {
         context: Context, appWidgetManager: AppWidgetManager,
         appWidgetId: Int, newOptions: Bundle
     ) {
-        updateWeather(context, appWidgetManager, appWidgetId)
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        WeatherAppWidgetProvider.widgetScope.launch {
+            try {
+                updateWidgetsSync(appContext, appWidgetManager, intArrayOf(appWidgetId))
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 
     companion object {
@@ -81,17 +112,31 @@ class WeatherPebbleAppWidgetProvider : AppWidgetProvider() {
 
         private const val DEFAULT_SIZE_DP = 182f
 
+        private inline fun runOffMainThread(crossinline block: () -> Unit) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                WeatherAppWidgetProvider.widgetScope.launch { block() }
+            } else {
+                block()
+            }
+        }
+
         @JvmStatic
         fun updateAfterConfigure(context: Context, appWidgetId: Int) {
-            updateWeather(context, AppWidgetManager.getInstance(context), appWidgetId)
+            val appContext = context.applicationContext
+            runOffMainThread {
+                val appWidgetManager = AppWidgetManager.getInstance(appContext) ?: return@runOffMainThread
+                updateWidgetsSync(appContext, appWidgetManager, intArrayOf(appWidgetId))
+            }
         }
 
         @JvmStatic
         fun updateAllWidgets(context: Context) {
-            val appWidgetManager = AppWidgetManager.getInstance(context) ?: return
-            val componentName = ComponentName(context, WeatherPebbleAppWidgetProvider::class.java)
-            for (appWidgetId in appWidgetManager.getAppWidgetIds(componentName)) {
-                updateWeather(context, appWidgetManager, appWidgetId)
+            val appContext = context.applicationContext
+            runOffMainThread {
+                val appWidgetManager = AppWidgetManager.getInstance(appContext) ?: return@runOffMainThread
+                val componentName = ComponentName(appContext, WeatherPebbleAppWidgetProvider::class.java)
+                val ids = appWidgetManager.getAppWidgetIds(componentName)
+                updateWidgetsSync(appContext, appWidgetManager, ids)
             }
         }
 
@@ -99,15 +144,38 @@ class WeatherPebbleAppWidgetProvider : AppWidgetProvider() {
         fun updateWeather(
             context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int
         ) {
-            OmniJawsClient.get().queryWeather(context)
-            appWidgetManager.updateAppWidget(
-                appWidgetId, createRemoteViews(context, appWidgetManager, appWidgetId)
-            )
+            val appContext = context.applicationContext
+            runOffMainThread {
+                updateWidgetsSync(appContext, appWidgetManager, intArrayOf(appWidgetId))
+            }
+        }
+
+        internal fun updateWidgetsSync(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetIds: IntArray,
+            queryFirst: Boolean = true,
+            bitmapCache: MutableMap<WeatherAppWidgetProvider.IconBitmapKey, Bitmap> = mutableMapOf(),
+        ) {
+            if (appWidgetIds.isEmpty()) return
+            if (queryFirst) {
+                OmniJawsClient.get().queryWeather(context)
+            }
+            for (appWidgetId in appWidgetIds) {
+                appWidgetManager.updateAppWidget(
+                    appWidgetId,
+                    createRemoteViews(context, appWidgetManager, appWidgetId, bitmapCache)
+                )
+            }
         }
 
         @JvmStatic
+        @JvmOverloads
         fun createRemoteViews(
-            context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetId: Int,
+            bitmapCache: MutableMap<WeatherAppWidgetProvider.IconBitmapKey, Bitmap> = mutableMapOf(),
         ): RemoteViews {
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
             val theme = prefs.getInt(
@@ -133,7 +201,7 @@ class WeatherPebbleAppWidgetProvider : AppWidgetProvider() {
                 val views = newThemedRemoteViews(context, theme)
                 scaleToSquare(views, sizeDp)
                 setupRemoteView(
-                    context, views, bgTrans, iconPack, useResourceIcon, iconNightMode
+                    context, views, bgTrans, iconPack, useResourceIcon, iconNightMode, bitmapCache
                 )
                 views
             }
@@ -210,7 +278,8 @@ class WeatherPebbleAppWidgetProvider : AppWidgetProvider() {
 
         private fun setupRemoteView(
             context: Context, views: RemoteViews, bgTrans: Int,
-            iconPack: IconPack?, useResourceIcon: Boolean, iconNightMode: Int
+            iconPack: IconPack?, useResourceIcon: Boolean, iconNightMode: Int,
+            bitmapCache: MutableMap<WeatherAppWidgetProvider.IconBitmapKey, Bitmap>
         ) {
             val alpha = when (bgTrans) {
                 WidgetConfig.BG_TRANS_FULL -> 0f
@@ -236,10 +305,11 @@ class WeatherPebbleAppWidgetProvider : AppWidgetProvider() {
             views.setViewVisibility(R.id.info_text, View.GONE)
             views.setOnClickPendingIntent(R.id.pebble_root, getWeatherActivityIntent(context))
 
-            views.setTextViewText(R.id.pebble_temp, weatherData.temp + "°")
+            val tempText = weatherData.temp?.takeIf { it.isNotBlank() }?.let { "$it°" } ?: "--"
+            views.setTextViewText(R.id.pebble_temp, tempText)
             WeatherAppWidgetProvider.setImageView(
                 context, views, iconPack, R.id.pebble_icon,
-                weatherData.conditionCode, useResourceIcon, iconNightMode
+                weatherData.conditionCode, useResourceIcon, iconNightMode, bitmapCache
             )
         }
 

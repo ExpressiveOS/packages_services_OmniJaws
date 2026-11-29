@@ -21,7 +21,6 @@ import android.content.Context;
 import android.location.Address;
 import android.location.Geocoder;
 import android.location.Location;
-import android.net.Uri;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -29,22 +28,17 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
-import java.text.SimpleDateFormat;
-import java.util.ArrayList;
-import java.util.Calendar;
-import java.util.HashSet;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 public abstract class AbstractWeatherProvider {
     private static final String TAG = "AbstractWeatherProvider";
     private static final boolean DEBUG = false;
     protected Context mContext;
-    private static final SimpleDateFormat dayFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-    private static final String URL_PLACES =
-            "https://secure.geonames.org/searchJSON?name_startsWith=%s&lang=%s&username=omnijaws&maxRows=20";
+    private static final DateTimeFormatter DAY_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US);
     private static final String URL_LOCALITY =
             "https://secure.geonames.org/extendedFindNearbyJSON?lat=%f&lng=%f&lang=%s&username=omnijaws";
     protected static final String PART_COORDINATES =
@@ -68,33 +62,72 @@ public abstract class AbstractWeatherProvider {
         if (DEBUG) Log.d("WeatherService:" + tag, msg);
     }
 
-    private String getCoordinatesLocalityWithGoogle(String coordinate) {
-        double latitude = Double.valueOf(coordinate.substring(4, coordinate.indexOf("&")));
-        double longitude = Double.valueOf(coordinate.substring(coordinate.indexOf("lon=") + 4));
+    protected static double[] parseCoordinates(String coordinate) {
+        if (TextUtils.isEmpty(coordinate)) {
+            return null;
+        }
+        int latStart = coordinate.indexOf("lat=");
+        int lonStart = coordinate.indexOf("lon=");
+        if (latStart == -1 || lonStart == -1) {
+            return null;
+        }
+        latStart += 4;
+        int latEnd = coordinate.indexOf('&', latStart);
+        if (latEnd == -1) {
+            latEnd = coordinate.length();
+        }
+        lonStart += 4;
+        int lonEnd = coordinate.indexOf('&', lonStart);
+        if (lonEnd == -1) {
+            lonEnd = coordinate.length();
+        }
+        if (latStart >= latEnd || lonStart >= lonEnd) {
+            return null;
+        }
+        try {
+            double latitude = Double.parseDouble(coordinate.substring(latStart, latEnd));
+            double longitude = Double.parseDouble(coordinate.substring(lonStart, lonEnd));
+            if (!Double.isFinite(latitude) || !Double.isFinite(longitude)) {
+                return null;
+            }
+            return new double[] { latitude, longitude };
+        } catch (NumberFormatException e) {
+            Log.w(TAG, "Malformed coordinate string: " + coordinate, e);
+            return null;
+        }
+    }
+
+    private String getCoordinatesLocalityWithGoogle(double latitude, double longitude) {
         Geocoder geocoder = new Geocoder(mContext.getApplicationContext(), Locale.getDefault());
         try {
             List<Address> listAddresses = geocoder.getFromLocation(latitude, longitude, 1);
-            if(listAddresses != null && listAddresses.size() > 0){
+            if (listAddresses != null && !listAddresses.isEmpty()) {
                 Address a = listAddresses.get(0);
                 return TextUtils.isEmpty(a.getLocality()) ? a.getAdminArea() : a.getLocality();
             }
-        } catch (IOException e) {
-            e.printStackTrace();
+        } catch (IOException | IllegalArgumentException e) {
+            Log.w(TAG, "Geocoder lookup failed", e);
         }
         return null;
     }
 
     protected String getCoordinatesLocality(String coordinate) {
-        String cityGoogle = getCoordinatesLocalityWithGoogle(coordinate);
+        double[] coords = parseCoordinates(coordinate);
+        if (coords == null) {
+            Log.w(TAG, "Invalid coordinate string for locality lookup: " + coordinate);
+            return null;
+        }
+        final double latitude = coords[0];
+        final double longitude = coords[1];
+
+        String cityGoogle = getCoordinatesLocalityWithGoogle(latitude, longitude);
         if (!TextUtils.isEmpty(cityGoogle)) {
             return cityGoogle;
         }
-        double latitude = Double.valueOf(coordinate.substring(4, coordinate.indexOf("&")));
-        double longitude = Double.valueOf(coordinate.substring(coordinate.indexOf("lon=") + 4));
         Log.d(TAG, "getCoordinatesLocality " + latitude + " " + longitude);
 
         String lang = Locale.getDefault().getLanguage().replaceFirst("_", "-");
-        String url = String.format(URL_LOCALITY, latitude, longitude, lang);
+        String url = String.format(Locale.US, URL_LOCALITY, latitude, longitude, lang);
         String response = retrieve(url);
         if (response == null) {
             return null;
@@ -105,8 +138,8 @@ public abstract class AbstractWeatherProvider {
             JSONObject jsonResults = new JSONObject(response);
             if (jsonResults.has("address")) {
                 JSONObject address = jsonResults.getJSONObject("address");
-                String city = address.getString("placename");
-                String area = address.getString("adminName2");
+                String city = address.optString("placename", "");
+                String area = address.optString("adminName2", "");
                 if (!TextUtils.isEmpty(city)) {
                     return city;
                 }
@@ -119,8 +152,8 @@ public abstract class AbstractWeatherProvider {
 
                 for (int i = count - 1; i >= 0; i--) {
                     JSONObject geoname = jsonResultsArray.getJSONObject(i);
-                    String fcode = geoname.getString("fcode");
-                    String name = geoname.getString("name");
+                    String fcode = geoname.optString("fcode", "");
+                    String name = geoname.optString("name", "");
                     if (TextUtils.isEmpty(name)) {
                         continue;
                     }
@@ -159,10 +192,6 @@ public abstract class AbstractWeatherProvider {
     }
 
     protected String getDay(int i) {
-        Calendar calendar = Calendar.getInstance();
-        if (i > 0) {
-            calendar.add(Calendar.DATE, i);
-        }
-        return dayFormat.format(calendar.getTime());
+        return LocalDate.now().plusDays(i).format(DAY_FORMATTER);
     }
 }

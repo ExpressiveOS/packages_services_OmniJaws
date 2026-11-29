@@ -30,21 +30,30 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.location.Location;
 import android.location.LocationManager;
+import android.location.LocationRequest;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.OperationCanceledException;
 import android.util.Log;
 
 import androidx.preference.PreferenceManager;
 
 import org.omnirom.omnijaws.widget.WeatherAppWidgetProvider;
 
-import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 // we dont need an explicit wakelock JobScheduler takes care of that
 public class WeatherUpdateService extends JobService {
@@ -52,6 +61,7 @@ public class WeatherUpdateService extends JobService {
     private static final boolean DEBUG = false;
     private static final String ACTION_BROADCAST = "org.omnirom.omnijaws.WEATHER_UPDATE";
     private static final String ACTION_ERROR = "org.omnirom.omnijaws.WEATHER_ERROR";
+    private static final String PERMISSION_READ_WEATHER = "org.omnirom.omnijaws.READ_WEATHER";
 
     private static final String EXTRA_ERROR = "error";
 
@@ -59,11 +69,10 @@ public class WeatherUpdateService extends JobService {
     private static final int EXTRA_ERROR_DISABLED = 2;
 
     private static final float LOCATION_ACCURACY_THRESHOLD_METERS = 50000;
-    private static final long OUTDATED_LOCATION_THRESHOLD_MILLIS = 10L * 60L * 1000L; // 10 minutes
+    private static final long OUTDATED_LOCATION_THRESHOLD_MILLIS = 60L * 60L * 1000L; // 60 minutes
     private static final long FUSED_TIMEOUT_MS = 10L * 1000L;
     private static final long NETWORK_TIMEOUT_MS = 10L * 1000L;
-    private static final long GPS_TIMEOUT_MS = 30L * 1000L;
-    private static final long LOCATION_TOTAL_BUDGET_MS = 45L * 1000L;
+    private static final long LOCATION_TOTAL_BUDGET_MS = 20L * 1000L;
     private static final int RETRY_DELAY_MS = 5000;
     private static final int RETRY_MAX_NUM = 5;
 
@@ -77,16 +86,35 @@ public class WeatherUpdateService extends JobService {
     private HandlerThread mHandlerThread;
     private Handler mHandler;
     private volatile CancellationSignal mLocationCancellationSignal;
-    private static final SimpleDateFormat dayFormat = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+    private volatile int mActiveJobId = -1;
+    private final ConcurrentHashMap<Integer, AtomicBoolean> mCancelledJobs =
+            new ConcurrentHashMap<>();
+    private static final DateTimeFormatter DAY_FORMATTER =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US);
 
     @Override
     public boolean onStopJob(JobParameters params) {
-        if (DEBUG) Log.d(TAG, "onStopJob " + params.getJobId());
-        CancellationSignal signal = mLocationCancellationSignal;
-        if (signal != null) {
-            signal.cancel();
+        final int jobId = params.getJobId();
+        final int stopReason = params.getStopReason();
+        if (DEBUG) Log.d(TAG, "onStopJob " + jobId + " reason=" + stopReason);
+
+        AtomicBoolean cancelled = mCancelledJobs.get(jobId);
+        if (cancelled != null) {
+            cancelled.set(true);
         }
-        return true;
+        if (mActiveJobId == jobId) {
+            cancelActiveIo();
+        }
+        if (!Config.isEnabled(this)) {
+            return false;
+        }
+        if (stopReason == JobParameters.STOP_REASON_CANCELLED_BY_APP
+                || stopReason == JobParameters.STOP_REASON_TIMEOUT
+                || stopReason == JobParameters.STOP_REASON_TIMEOUT_ABANDONED) {
+            return false;
+        }
+        // Periodic jobs naturally run on their next scheduled interval without backoff churn.
+        return jobId != PERIODIC_UPDATE_JOB_ID;
     }
 
     @Override
@@ -96,9 +124,14 @@ public class WeatherUpdateService extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
-        if (DEBUG) Log.d(TAG, "onStartJob " + params.getJobId());
-        updateWeatherFromAlarm(params);
-        return true;
+        final int jobId = params.getJobId();
+        if (DEBUG) Log.d(TAG, "onStartJob " + jobId);
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        AtomicBoolean previous = mCancelledJobs.put(jobId, cancelled);
+        if (previous != null) {
+            previous.set(true);
+        }
+        return updateWeatherFromAlarm(params, cancelled);
     }
 
     @Override
@@ -113,26 +146,49 @@ public class WeatherUpdateService extends JobService {
     @Override
     public void onDestroy() {
         if (DEBUG) Log.d(TAG, "onDestroy");
-        mHandler.removeCallbacksAndMessages(null);
-        mHandlerThread.quitSafely();
+        for (AtomicBoolean flag : mCancelledJobs.values()) {
+            flag.set(true);
+        }
+        mCancelledJobs.clear();
+        cancelActiveIo();
+        if (mHandler != null) {
+            mHandler.removeCallbacksAndMessages(null);
+        }
+        if (mHandlerThread != null) {
+            mHandlerThread.quitSafely();
+        }
+        super.onDestroy();
     }
 
-    private void updateWeatherFromAlarm(JobParameters params) {
+    private void cancelActiveIo() {
+        CancellationSignal signal = mLocationCancellationSignal;
+        if (signal != null) {
+            signal.cancel();
+        }
+        HandlerThread thread = mHandlerThread;
+        if (thread != null) {
+            thread.interrupt();
+            NetworkUtils.abortConnectionsForThread(thread);
+        }
+    }
+
+    private boolean updateWeatherFromAlarm(JobParameters params, AtomicBoolean cancelled) {
         Config.setUpdateError(this, false);
 
         if (!Config.isEnabled(this)) {
             Log.w(TAG, "Service started, but not enabled ... stopping");
+            mCancelledJobs.remove(params.getJobId(), cancelled);
             Intent errorIntent = new Intent(ACTION_ERROR);
             errorIntent.putExtra(EXTRA_ERROR, EXTRA_ERROR_DISABLED);
-            sendBroadcast(errorIntent);
-            jobFinished(params, false);
-            return;
+            sendBroadcast(errorIntent, PERMISSION_READ_WEATHER);
+            return false;
         }
 
         Config.clearLastUpdateTime(this);
 
         Log.d(TAG, "updateWeather");
-        updateWeather(params);
+        updateWeather(params, cancelled);
+        return true;
     }
 
     private static SharedPreferences prefs(Context context) {
@@ -163,11 +219,11 @@ public class WeatherUpdateService extends JobService {
         SharedPreferences prefs = prefs(context);
         String stored = prefs.getString(PREF_KEY_DATA_SOURCE, null);
         if (stored == null) {
-            prefs.edit().putString(PREF_KEY_DATA_SOURCE, currentSource(context)).commit();
+            prefs.edit().putString(PREF_KEY_DATA_SOURCE, currentSource(context)).apply();
         } else if (!stored.startsWith("provider=")) {
             String provider = prefs.getString(Config.PREF_KEY_PROVIDER, "1");
             prefs.edit().putString(PREF_KEY_DATA_SOURCE,
-                    "provider=" + provider + ";" + stored).commit();
+                    "provider=" + provider + ";" + stored).apply();
         }
     }
 
@@ -179,10 +235,28 @@ public class WeatherUpdateService extends JobService {
         return lm.isLocationEnabled();
     }
 
+    private boolean hasValidatedNetwork() {
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        if (cm == null) {
+            return false;
+        }
+        Network active = cm.getActiveNetwork();
+        if (active == null) {
+            return false;
+        }
+        NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+        return caps != null
+                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+    }
+
     @SuppressLint("MissingPermission")
-    private Location getCurrentLocation() {
+    private Location getCurrentLocation(AtomicBoolean cancelled) {
+        if (cancelled.get() || Thread.currentThread().isInterrupted()) {
+            return null;
+        }
         LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
-        if (!doCheckLocationEnabled()) {
+        if (lm == null || !doCheckLocationEnabled()) {
             Log.w(TAG, "location services are OFF on the device");
             return null;
         }
@@ -191,7 +265,7 @@ public class WeatherUpdateService extends JobService {
         Log.d(TAG, "getCurrentLocation: best last known = " + describe(location));
 
         // Use a recent, accurate last-known fix as-is (weather doesn't change
-        // meaningfully over a few minutes / a short distance). Only pay for a
+        // meaningfully over an hour / a short distance). Only pay for a coarse/network
         // fresh fix when we have nothing usable.
         boolean needsUpdate = location == null;
         if (location != null) {
@@ -201,7 +275,9 @@ public class WeatherUpdateService extends JobService {
             } else {
                 long delta = System.currentTimeMillis() - location.getTime();
                 if (delta > OUTDATED_LOCATION_THRESHOLD_MILLIS) {
-                    Log.w(TAG, "Last known location is too old (" + dayFormat.format(location.getTime()) + ")");
+                    String formattedTime = DAY_FORMATTER.format(
+                            Instant.ofEpochMilli(location.getTime()).atZone(ZoneId.systemDefault()));
+                    Log.w(TAG, "Last known location is too old (" + formattedTime + ")");
                     needsUpdate = true;
                 }
             }
@@ -209,11 +285,11 @@ public class WeatherUpdateService extends JobService {
 
         Log.d(TAG, "getCurrentLocation: needsFreshFix = " + needsUpdate);
 
-        if (needsUpdate) {
-            Location fresh = requestFreshLocation(lm);
+        if (needsUpdate && !cancelled.get() && !Thread.currentThread().isInterrupted()) {
+            Location fresh = requestFreshLocation(lm, cancelled);
             if (fresh != null) {
                 location = fresh;
-            } else {
+            } else if (!cancelled.get()) {
                 Log.w(TAG, "Could not obtain a fresh location"
                         + (location != null ? ", falling back to last known" : ""));
                 // location stays as the (possibly stale) last known, or null.
@@ -254,17 +330,20 @@ public class WeatherUpdateService extends JobService {
         return best;
     }
 
-    private Location requestFreshLocation(LocationManager lm) {
+    private Location requestFreshLocation(LocationManager lm, AtomicBoolean cancelled) {
         final long deadline = System.currentTimeMillis() + LOCATION_TOTAL_BUDGET_MS;
+        // Never invoke cold GNSS/GPS for city-level background weather polls.
         final String[] candidates = {
                 LocationManager.FUSED_PROVIDER,
-                LocationManager.NETWORK_PROVIDER,
-                LocationManager.GPS_PROVIDER
+                LocationManager.NETWORK_PROVIDER
         };
-        final long[] timeouts = { FUSED_TIMEOUT_MS, NETWORK_TIMEOUT_MS, GPS_TIMEOUT_MS };
+        final long[] timeouts = { FUSED_TIMEOUT_MS, NETWORK_TIMEOUT_MS };
 
         boolean triedAny = false;
         for (int i = 0; i < candidates.length; i++) {
+            if (cancelled.get() || Thread.currentThread().isInterrupted()) {
+                return null;
+            }
             String provider = candidates[i];
             if (!isProviderUsable(lm, provider)) {
                 Log.d(TAG, "Provider '" + provider + "' not available or disabled, skipping");
@@ -276,14 +355,15 @@ public class WeatherUpdateService extends JobService {
                 break;
             }
             triedAny = true;
-            Location fix = requestCurrentLocationBlocking(lm, provider, Math.min(timeouts[i], remaining));
+            Location fix = requestCurrentLocationBlocking(
+                    lm, provider, Math.min(timeouts[i], remaining), cancelled);
             if (fix != null && fix.getAccuracy() <= LOCATION_ACCURACY_THRESHOLD_METERS) {
                 return fix;
             }
         }
 
         if (!triedAny) {
-            Log.e(TAG, "No usable location provider (fused/network/gps). Check that the ROM "
+            Log.e(TAG, "No usable low-power location provider (fused/network). Check that the ROM "
                     + "binds a network location provider (config_locationProviderPackageNames).");
         }
         return null;
@@ -298,21 +378,33 @@ public class WeatherUpdateService extends JobService {
     }
 
     @SuppressLint("MissingPermission")
-    private Location requestCurrentLocationBlocking(LocationManager lm, String provider, long timeoutMs) {
+    private Location requestCurrentLocationBlocking(
+            LocationManager lm, String provider, long timeoutMs, AtomicBoolean cancelled) {
         Log.d(TAG, "Requesting fresh location from '" + provider + "' (timeout " + timeoutMs + " ms)");
 
         final CountDownLatch latch = new CountDownLatch(1);
         final Location[] result = new Location[1];
         final CancellationSignal cancel = new CancellationSignal();
+        cancel.setOnCancelListener(latch::countDown);
         mLocationCancellationSignal = cancel;
 
+        if (cancelled.get() || Thread.currentThread().isInterrupted()) {
+            mLocationCancellationSignal = null;
+            return null;
+        }
+
+        final LocationRequest request = new LocationRequest.Builder(0)
+                .setQuality(LocationRequest.QUALITY_LOW_POWER)
+                .setDurationMillis(Math.max(1L, timeoutMs))
+                .build();
+
         try {
-            lm.getCurrentLocation(provider, cancel, getMainExecutor(), location -> {
+            lm.getCurrentLocation(provider, request, cancel, getMainExecutor(), location -> {
                 if (DEBUG) Log.d(TAG, "getCurrentLocation callback: " + describe(location));
                 result[0] = location;
                 latch.countDown();
             });
-        } catch (SecurityException | IllegalArgumentException e) {
+        } catch (SecurityException | IllegalArgumentException | OperationCanceledException e) {
             Log.e(TAG, "getCurrentLocation failed for '" + provider + "'", e);
             mLocationCancellationSignal = null;
             return null;
@@ -330,7 +422,7 @@ public class WeatherUpdateService extends JobService {
         } finally {
             mLocationCancellationSignal = null;
         }
-        if (result[0] == null) {
+        if (result[0] == null && !cancelled.get()) {
             Log.w(TAG, "No fix from '" + provider + "'");
         }
         return result[0];
@@ -338,6 +430,9 @@ public class WeatherUpdateService extends JobService {
 
     public static void scheduleUpdatePeriodic(Context context) {
         cancelUpdatePeriodic(context);
+        if (!Config.isEnabled(context)) {
+            return;
+        }
 
         if (DEBUG) Log.d(TAG, "scheduleUpdatePeriodic");
         final long interval = TimeUnit.HOURS.toMillis(Config.getUpdateInterval(context));
@@ -351,27 +446,22 @@ public class WeatherUpdateService extends JobService {
                 .setPeriodic(interval)
                 .build();
         JobScheduler jobScheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        jobScheduler.schedule(job);
-    }
-
-    public static void scheduleUpdateOnce(Context context, long timeoutMillis, int jobId) {
-        if (DEBUG) Log.d(TAG, "scheduleUpdateOnce");
-
-        ComponentName component = new ComponentName(context, WeatherUpdateService.class);
-        JobInfo job = new JobInfo.Builder(jobId, component)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setMinimumLatency(timeoutMillis)
-                .setOverrideDeadline(timeoutMillis)
-                .build();
-        JobScheduler jobScheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        jobScheduler.schedule(job);
+        if (jobScheduler != null) {
+            jobScheduler.schedule(job);
+        }
     }
 
     public static void scheduleUpdateNow(Context context) {
+        if (!Config.isEnabled(context)) {
+            return;
+        }
         if (DEBUG) Log.d(TAG, "scheduleUpdateNow");
 
         ComponentName component = new ComponentName(context, WeatherUpdateService.class);
         JobScheduler jobScheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        if (jobScheduler == null) {
+            return;
+        }
 
         JobInfo expedited = new JobInfo.Builder(ONCE_UPDATE_JOB_ID, component)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
@@ -383,7 +473,6 @@ public class WeatherUpdateService extends JobService {
             if (DEBUG) Log.d(TAG, "expedited schedule failed, using normal job");
             JobInfo normal = new JobInfo.Builder(ONCE_UPDATE_JOB_ID, component)
                     .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                    .setOverrideDeadline(TimeUnit.SECONDS.toMillis(30))
                     .build();
             jobScheduler.schedule(normal);
         }
@@ -392,7 +481,9 @@ public class WeatherUpdateService extends JobService {
     private static void cancelUpdate(Context context) {
         if (DEBUG) Log.d(TAG, "cancelUpdate");
         JobScheduler jobScheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        jobScheduler.cancel(PERIODIC_UPDATE_JOB_ID);
+        if (jobScheduler != null) {
+            jobScheduler.cancel(PERIODIC_UPDATE_JOB_ID);
+        }
     }
 
     public static void cancelUpdatePeriodic(Context context) {
@@ -401,101 +492,158 @@ public class WeatherUpdateService extends JobService {
 
     public static void cancelAllUpdate(Context context) {
         JobScheduler jobScheduler = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        jobScheduler.cancelAll();
+        if (jobScheduler != null) {
+            jobScheduler.cancelAll();
+        }
     }
 
     public static void disabledCall(Context context) {
         Intent errorIntent = new Intent(ACTION_ERROR);
         errorIntent.putExtra(EXTRA_ERROR, EXTRA_ERROR_DISABLED);
-        context.sendBroadcast(errorIntent);
+        context.sendBroadcast(errorIntent, PERMISSION_READ_WEATHER);
     }
 
-    private void updateWeather(final JobParameters params) {
+    public static void notifyWeatherChanged(Context context) {
+        if (!Config.isEnabled(context)) {
+            return;
+        }
+        Intent updateIntent = new Intent(ACTION_BROADCAST);
+        context.sendBroadcast(updateIntent, PERMISSION_READ_WEATHER);
+    }
+
+    private void updateWeather(final JobParameters params, final AtomicBoolean cancelled) {
+        final int jobId = params != null ? params.getJobId() : -1;
         mHandler.post(new Runnable() {
             @Override
             public void run() {
+                // Clear any stale interrupt flag left by a previously stopped job on this HandlerThread.
+                Thread.interrupted();
+                mActiveJobId = jobId;
+
                 final Context ctx = WeatherUpdateService.this;
                 final String source = currentSource(ctx);
                 WeatherInfo w = null;
                 boolean locationError = false;
                 try {
+                    if (cancelled.get()) {
+                        return;
+                    }
+                    if (!Config.isEnabled(ctx)) {
+                        cancelled.set(true);
+                        if (params != null) {
+                            jobFinished(params, false);
+                        }
+                        return;
+                    }
+
+                    if (!hasValidatedNetwork()) {
+                        Log.w(TAG, "No validated network available; skipping location and weather fetch");
+                        return;
+                    }
+
+                    final boolean isCustomLocation = Config.isCustomLocation(ctx);
+                    final boolean metric = Config.isMetric(ctx);
+                    Location resolvedLocation = null;
+                    String customLocationId = null;
+
+                    // Resolve location ONCE before entering the HTTP retry loop.
+                    if (!isCustomLocation) {
+                        if (!checkPermissions()) {
+                            Log.w(TAG, "no location permission granted (FINE="
+                                    + (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+                                    + " COARSE="
+                                    + (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+                                    + ")");
+                            locationError = true;
+                        } else {
+                            resolvedLocation = getCurrentLocation(cancelled);
+                            if (cancelled.get() || Thread.currentThread().isInterrupted()) {
+                                return;
+                            }
+                            if (resolvedLocation == null) {
+                                Log.w(TAG, "no location available (background location granted="
+                                        + (checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                                                == PackageManager.PERMISSION_GRANTED) + ")");
+                                locationError = true;
+                            }
+                        }
+                    } else {
+                        customLocationId = Config.getLocationId(ctx);
+                        if (customLocationId == null) {
+                            Log.w(TAG, "no valid custom location");
+                            locationError = true;
+                        }
+                    }
+
+                    if (locationError || cancelled.get() || Thread.currentThread().isInterrupted()) {
+                        return;
+                    }
+
                     AbstractWeatherProvider provider = Config.getProvider(ctx);
                     int i = 0;
                     // retry max RETRY_MAX_NUM times
-                    while (i < RETRY_MAX_NUM) {
-                        if (!Config.isCustomLocation(ctx)) {
-                            if (checkPermissions()) {
-                                Location location = getCurrentLocation();
-                                if (location != null) {
-                                    w = provider.getLocationWeather(location, Config.isMetric(ctx));
-                                } else {
-                                    Log.w(TAG, "no location available (background location granted="
-                                            + (checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                                                    == PackageManager.PERMISSION_GRANTED) + ")");
-                                    locationError = true;
-                                    // we are outa here
-                                    break;
-                                }
-                            } else {
-                                Log.w(TAG, "no location permission granted (FINE="
-                                        + (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
-                                        + " COARSE="
-                                        + (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED)
-                                        + ")");
-                                locationError = true;
-                                // we are outa here
-                                break;
-                            }
-                        } else if (Config.getLocationId(ctx) != null) {
-                            w = provider.getCustomWeather(Config.getLocationId(ctx), Config.isMetric(ctx));
+                    while (i < RETRY_MAX_NUM
+                            && !cancelled.get()
+                            && !Thread.currentThread().isInterrupted()) {
+                        if (!isCustomLocation) {
+                            w = provider.getLocationWeather(resolvedLocation, metric);
                         } else {
-                            Log.w(TAG, "no valid custom location");
-                            locationError = true;
-                            // we are outa here
+                            w = provider.getCustomWeather(customLocationId, metric);
+                        }
+                        if (cancelled.get() || Thread.currentThread().isInterrupted()) {
                             break;
                         }
                         if (w != null) {
                             Config.setWeatherData(ctx, w);
-                            prefs(ctx).edit().putString(PREF_KEY_DATA_SOURCE, source).commit();
+                            prefs(ctx).edit().putString(PREF_KEY_DATA_SOURCE, source).apply();
                             WeatherContentProvider.updateCachedWeatherInfo(ctx);
                             WeatherAppWidgetProvider.updateAllWidgets(ctx);
-                            // we are outa here
                             break;
                         } else {
-                            if (!provider.shouldRetry()) {
-                                // some other error
+                            if (!provider.shouldRetry() || i + 1 >= RETRY_MAX_NUM) {
                                 break;
                             } else {
                                 Log.w(TAG, "retry count =" + i);
                                 try {
                                     Thread.sleep(RETRY_DELAY_MS);
                                 } catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
+                                    break;
                                 }
                             }
                         }
                         i++;
                     }
                 } finally {
-                    if (w == null) {
-                        Config.setUpdateError(ctx, true);
-                        if (isCachedDataForOtherSource(ctx)) {
-                            Log.d(TAG, "clearing weather data of previous provider/location");
-                            Config.clearWeatherData(ctx);
-                            prefs(ctx).edit().remove(PREF_KEY_DATA_SOURCE).commit();
-                        }
-                        WeatherContentProvider.updateCachedWeatherInfo(ctx);
-                        WeatherAppWidgetProvider.updateAllWidgets(ctx);
-                        if (locationError) {
-                            Intent errorIntent = new Intent(ACTION_ERROR);
-                            errorIntent.putExtra(EXTRA_ERROR, EXTRA_ERROR_LOCATION);
-                            sendBroadcast(errorIntent);
-                        }
+                    mActiveJobId = -1;
+                    if (jobId != -1) {
+                        mCancelledJobs.remove(jobId, cancelled);
                     }
-                    // send broadcast that something has changed
-                    Intent updateIntent = new Intent(ACTION_BROADCAST);
-                    sendBroadcast(updateIntent);
-                    if (params != null) {
-                        jobFinished(params, false);
+                    // Clear interrupt flag before returning to HandlerThread Looper.
+                    Thread.interrupted();
+
+                    if (!cancelled.get()) {
+                        if (w == null) {
+                            Config.setUpdateError(ctx, true);
+                            if (isCachedDataForOtherSource(ctx)) {
+                                Log.d(TAG, "clearing weather data of previous provider/location");
+                                Config.clearWeatherData(ctx);
+                                prefs(ctx).edit().remove(PREF_KEY_DATA_SOURCE).apply();
+                            }
+                            WeatherContentProvider.updateCachedWeatherInfo(ctx);
+                            WeatherAppWidgetProvider.updateAllWidgets(ctx);
+                            if (locationError) {
+                                Intent errorIntent = new Intent(ACTION_ERROR);
+                                errorIntent.putExtra(EXTRA_ERROR, EXTRA_ERROR_LOCATION);
+                                sendBroadcast(errorIntent, PERMISSION_READ_WEATHER);
+                            }
+                        }
+                        // send broadcast that something has changed
+                        Intent updateIntent = new Intent(ACTION_BROADCAST);
+                        sendBroadcast(updateIntent, PERMISSION_READ_WEATHER);
+                        if (params != null) {
+                            jobFinished(params, false);
+                        }
                     }
                 }
             }
