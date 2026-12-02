@@ -18,6 +18,7 @@ import android.graphics.PaintFlagsDrawFilter
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.os.Looper
 import android.util.ArrayMap
 import android.util.Log
 import android.util.SizeF
@@ -27,6 +28,11 @@ import android.widget.RemoteViews
 import androidx.preference.PreferenceManager
 
 import com.android.internal.util.android.OmniJawsClient
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 import org.omnirom.omnijaws.Config
 import org.omnirom.omnijaws.R
@@ -38,6 +44,7 @@ import org.omnirom.omnijaws.ui.WeatherSettingsActivity
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
+import java.util.Locale
 
 class WeatherAppWidgetProvider : AppWidgetProvider() {
 
@@ -78,15 +85,20 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
-
-        if (Intent.ACTION_CONFIGURATION_CHANGED == action
-            || Intent.ACTION_LOCALE_CHANGED == action
-        ) {
-            updateAllWidgets(context)
-        }
-
         if (LOGGING) {
             Log.i(TAG, "onReceive: $action")
+        }
+        if (Intent.ACTION_LOCALE_CHANGED == action) {
+            val pendingResult = goAsync()
+            val appContext = context.applicationContext
+            widgetScope.launch {
+                try {
+                    updateAllWidgetsSync(appContext)
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+            return
         }
         super.onReceive(context, intent)
     }
@@ -97,7 +109,16 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
         if (LOGGING) {
             Log.i(TAG, "onUpdate")
         }
-        updateAllWeather(context)
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        val ids = appWidgetIds.copyOf()
+        widgetScope.launch {
+            try {
+                updateWidgetsSync(appContext, appWidgetManager, ids)
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -113,14 +134,31 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
             Log.d(TAG, "size = $sizes")
         }
 
-        updateWeather(context, appWidgetManager, appWidgetId)
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        widgetScope.launch {
+            try {
+                updateWidgetsSync(appContext, appWidgetManager, intArrayOf(appWidgetId))
+            } finally {
+                pendingResult.finish()
+            }
+        }
     }
+
+    data class IconBitmapKey(
+        val conditionCode: Int,
+        val iconNightMode: Int,
+        val useResourceIcon: Boolean,
+    )
 
     companion object {
         private const val TAG = "WeatherAppWidgetProvider"
         private const val LOGGING = false
         private const val EXTRA_ERROR_DISABLED = 2
         private const val FORECAST_DAYS = 5
+        private const val FALLBACK_ICON_DP = 48f
+
+        internal val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         private val FORECAST_IMAGE_IDS = intArrayOf(
             R.id.forecast_image_0, R.id.forecast_image_1, R.id.forecast_image_2,
@@ -135,19 +173,32 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
             R.id.forecast_data_3, R.id.forecast_data_4
         )
 
+        private inline fun runOffMainThread(crossinline block: () -> Unit) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                widgetScope.launch { block() }
+            } else {
+                block()
+            }
+        }
+
         @JvmStatic
         fun updateAfterConfigure(context: Context, appWidgetId: Int) {
             if (LOGGING) {
                 Log.i(TAG, "updateAfterConfigure")
             }
-            val appWidgetManager = AppWidgetManager.getInstance(context)
-            // The configure activity is shared with the pebble widget.
-            val provider = appWidgetManager.getAppWidgetInfo(appWidgetId)?.provider
-            if (provider?.className == WeatherPebbleAppWidgetProvider::class.java.name) {
-                WeatherPebbleAppWidgetProvider.updateAfterConfigure(context, appWidgetId)
-                return
+            val appContext = context.applicationContext
+            runOffMainThread {
+                val appWidgetManager = AppWidgetManager.getInstance(appContext) ?: return@runOffMainThread
+                // The configure activity is shared with the pebble widget.
+                val provider = appWidgetManager.getAppWidgetInfo(appWidgetId)?.provider
+                if (provider?.className == WeatherPebbleAppWidgetProvider::class.java.name) {
+                    WeatherPebbleAppWidgetProvider.updateWidgetsSync(
+                        appContext, appWidgetManager, intArrayOf(appWidgetId)
+                    )
+                    return@runOffMainThread
+                }
+                updateWidgetsSync(appContext, appWidgetManager, intArrayOf(appWidgetId))
             }
-            updateWeather(context, appWidgetManager, appWidgetId)
         }
 
         @JvmStatic
@@ -155,13 +206,12 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
             if (LOGGING) {
                 Log.i(TAG, "updateAllWeather at = " + Date())
             }
-            val appWidgetManager = AppWidgetManager.getInstance(context)
-            if (appWidgetManager != null) {
-                val componentName = ComponentName(context, WeatherAppWidgetProvider::class.java)
+            val appContext = context.applicationContext
+            runOffMainThread {
+                val appWidgetManager = AppWidgetManager.getInstance(appContext) ?: return@runOffMainThread
+                val componentName = ComponentName(appContext, WeatherAppWidgetProvider::class.java)
                 val appWidgetIds = appWidgetManager.getAppWidgetIds(componentName)
-                for (appWidgetId in appWidgetIds) {
-                    updateWeather(context, appWidgetManager, appWidgetId)
-                }
+                updateWidgetsSync(appContext, appWidgetManager, appWidgetIds)
             }
         }
 
@@ -185,21 +235,39 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
         fun updateWeather(
             context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int
         ) {
-            if (LOGGING) {
-                Log.i(TAG, "updateWeather $appWidgetId")
+            val appContext = context.applicationContext
+            runOffMainThread {
+                updateWidgetsSync(appContext, appWidgetManager, intArrayOf(appWidgetId))
             }
+        }
 
-            OmniJawsClient.get().queryWeather(context)
-
-            appWidgetManager.updateAppWidget(
-                appWidgetId, createRemoteViews(context, appWidgetManager, appWidgetId)
-            )
+        internal fun updateWidgetsSync(
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetIds: IntArray,
+            queryFirst: Boolean = true,
+            bitmapCache: MutableMap<IconBitmapKey, Bitmap> = mutableMapOf(),
+        ) {
+            if (appWidgetIds.isEmpty()) return
+            if (queryFirst) {
+                OmniJawsClient.get().queryWeather(context)
+            }
+            for (appWidgetId in appWidgetIds) {
+                if (LOGGING) {
+                    Log.i(TAG, "updateWeather $appWidgetId")
+                }
+                appWidgetManager.updateAppWidget(
+                    appWidgetId,
+                    createRemoteViews(context, appWidgetManager, appWidgetId, bitmapCache)
+                )
+            }
         }
 
         private fun setupRemoteView(
             context: Context, appWidgetManager: AppWidgetManager,
             appWidgetId: Int, widget: RemoteViews,
-            bgTrans: Int, iconPack: IconPack?, useResourceIcon: Boolean, iconNightMode: Int
+            bgTrans: Int, iconPack: IconPack?, useResourceIcon: Boolean, iconNightMode: Int,
+            bitmapCache: MutableMap<IconBitmapKey, Bitmap>
         ) {
             if (!Config.isEnabled(context)) {
                 showError(context, appWidgetManager, appWidgetId, EXTRA_ERROR_DISABLED, widget)
@@ -228,7 +296,7 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
                 return
             }
 
-            val sdf = SimpleDateFormat("EE")
+            val sdf = SimpleDateFormat("EE", Locale.getDefault())
             val cal = Calendar.getInstance()
 
             val days = minOf(FORECAST_DAYS, forecasts.size)
@@ -239,7 +307,7 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
 
                 setImageView(
                     context, widget, iconPack, FORECAST_IMAGE_IDS[i],
-                    day.conditionCode, useResourceIcon, iconNightMode
+                    day.conditionCode, useResourceIcon, iconNightMode, bitmapCache
                 )
                 widget.setTextViewText(FORECAST_TEXT_IDS[i], dayShort)
                 widget.setTextViewText(FORECAST_DATA_IDS[i], forecastData)
@@ -258,22 +326,23 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
             val currentData = getWeatherDataString(weatherData.temp, null, weatherData.tempUnits)
             setImageView(
                 context, widget, iconPack, R.id.current_image,
-                weatherData.conditionCode, useResourceIcon, iconNightMode
+                weatherData.conditionCode, useResourceIcon, iconNightMode, bitmapCache
             )
             widget.setTextViewText(R.id.current_data, currentData)
-            widget.setTextViewText(R.id.current_weather_city, weatherData.city)
+            widget.setTextViewText(R.id.current_weather_city, weatherData.city ?: "")
             widget.setImageViewResource(
                 R.id.current_humidity_image, R.drawable.ic_humidity_symbol_small
             )
-            widget.setTextViewText(R.id.current_humidity, weatherData.humidity)
+            widget.setTextViewText(R.id.current_humidity, weatherData.humidity ?: "")
             widget.setImageViewResource(R.id.current_wind_image, R.drawable.ic_wind_symbol_small)
             widget.setTextViewText(
-                R.id.current_wind, weatherData.windSpeed + " " + weatherData.windUnits
+                R.id.current_wind,
+                listOfNotNull(weatherData.windSpeed, weatherData.windUnits).joinToString(" ").trim()
             )
             widget.setImageViewResource(
                 R.id.current_wind_direction_image, R.drawable.ic_wind_direction_symbol_small
             )
-            widget.setTextViewText(R.id.current_wind_direction, weatherData.pinWheel)
+            widget.setTextViewText(R.id.current_wind_direction, weatherData.pinWheel ?: "")
 
             tintSymbol(widget, R.id.current_wind_image)
             tintSymbol(widget, R.id.current_wind_direction_image)
@@ -295,8 +364,12 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
         }
 
         @JvmStatic
+        @JvmOverloads
         fun createRemoteViews(
-            context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int
+            context: Context,
+            appWidgetManager: AppWidgetManager,
+            appWidgetId: Int,
+            bitmapCache: MutableMap<IconBitmapKey, Bitmap> = mutableMapOf(),
         ): RemoteViews {
             if (LOGGING) {
                 Log.i(TAG, "createRemoteViews")
@@ -351,17 +424,17 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
             val smallView = RemoteViews(context.packageName, smallWidgetResId)
             setupRemoteView(
                 context, appWidgetManager, appWidgetId, smallView,
-                bgTrans, iconPack, useResourceIcon, iconNightMode
+                bgTrans, iconPack, useResourceIcon, iconNightMode, bitmapCache
             )
             val largeView = RemoteViews(context.packageName, largeWidgetResId)
             setupRemoteView(
                 context, appWidgetManager, appWidgetId, largeView,
-                bgTrans, iconPack, useResourceIcon, iconNightMode
+                bgTrans, iconPack, useResourceIcon, iconNightMode, bitmapCache
             )
             val wideView = RemoteViews(context.packageName, wideWidgetResId)
             setupRemoteView(
                 context, appWidgetManager, appWidgetId, wideView,
-                bgTrans, iconPack, useResourceIcon, iconNightMode
+                bgTrans, iconPack, useResourceIcon, iconNightMode, bitmapCache
             )
 
             val viewMapping = ArrayMap<SizeF, RemoteViews>()
@@ -415,27 +488,37 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
             widget.setColorAttr(viewId, "setColorFilter", android.R.attr.textColorPrimary)
         }
 
-        private fun getBitmapDrawable(context: Context, image: Drawable): BitmapDrawable {
-            val canvas = Canvas()
+        private fun drawableToBitmap(context: Context, image: Drawable?): Bitmap? {
+            if (image == null) return null
+            if (image is BitmapDrawable) {
+                val existing = image.bitmap
+                if (existing != null && !existing.isRecycled && existing.width > 0 && existing.height > 0) {
+                    return existing
+                }
+            }
+            val fallbackPx = (FALLBACK_ICON_DP * context.resources.displayMetrics.density)
+                .toInt().coerceAtLeast(1)
+            val imageWidth = if (image.intrinsicWidth > 0) image.intrinsicWidth else fallbackPx
+            val imageHeight = if (image.intrinsicHeight > 0) image.intrinsicHeight else fallbackPx
+
+            val bmp = Bitmap.createBitmap(imageWidth, imageHeight, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
             canvas.drawFilter = PaintFlagsDrawFilter(
                 Paint.ANTI_ALIAS_FLAG, Paint.FILTER_BITMAP_FLAG
             )
-            val imageWidth = image.intrinsicWidth
-            val imageHeight = image.intrinsicHeight
-
-            val bmp = Bitmap.createBitmap(imageWidth, imageHeight, Bitmap.Config.ARGB_8888)
-            canvas.setBitmap(bmp)
             image.setBounds(0, 0, imageWidth, imageHeight)
             image.draw(canvas)
-
-            return BitmapDrawable(context.resources, bmp)
+            return bmp
         }
 
         @JvmStatic
+        @JvmOverloads
         fun setImageView(
             context: Context, widget: RemoteViews, iconPack: IconPack?, viewId: Int,
-            conditionCode: Int, useResourceIcon: Boolean, iconNightMode: Int
+            conditionCode: Int, useResourceIcon: Boolean, iconNightMode: Int,
+            bitmapCache: MutableMap<IconBitmapKey, Bitmap>? = null
         ) {
+            val cacheKey = IconBitmapKey(conditionCode, iconNightMode, useResourceIcon)
             if (useResourceIcon && iconPack != null) {
                 val iconContext = IconProvider.getIconContext(context, iconNightMode)
                 val resId = iconPack.getLocalResId(iconContext, conditionCode)
@@ -443,50 +526,76 @@ class WeatherAppWidgetProvider : AppWidgetProvider() {
                 if (resId != IconPack.RESOURCE_NOT_FOUND) {
                     if (iconNightMode == Configuration.UI_MODE_NIGHT_UNDEFINED) {
                         widget.setImageViewResource(viewId, resId)
-                    } else {
-                        val d = iconContext.getDrawable(resId)
-                        widget.setImageViewBitmap(
-                            viewId, getBitmapDrawable(iconContext, d!!).bitmap
-                        )
+                        return
                     }
-                    return
+                    val cached = bitmapCache?.get(cacheKey)
+                    if (cached != null && !cached.isRecycled) {
+                        widget.setImageViewBitmap(viewId, cached)
+                        return
+                    }
+                    val bmp = drawableToBitmap(iconContext, iconContext.getDrawable(resId))
+                    if (bmp != null) {
+                        bitmapCache?.put(cacheKey, bmp)
+                        widget.setImageViewBitmap(viewId, bmp)
+                        return
+                    }
                 }
             }
 
+            val cached = bitmapCache?.get(cacheKey)
+            if (cached != null && !cached.isRecycled) {
+                widget.setImageViewBitmap(viewId, cached)
+                return
+            }
             val d = OmniJawsClient.get().getWeatherConditionImage(context, conditionCode)
-            widget.setImageViewBitmap(viewId, getBitmapDrawable(context, d).bitmap)
+            val bmp = drawableToBitmap(context, d) ?: return
+            bitmapCache?.put(cacheKey, bmp)
+            widget.setImageViewBitmap(viewId, bmp)
         }
 
-        private fun getWeatherDataString(min: String, max: String?, tempUnits: String): String {
+        private fun getWeatherDataString(min: String?, max: String?, tempUnits: String?): String {
+            val safeMin = min?.takeIf { it.isNotBlank() } ?: "--"
+            val safeUnits = tempUnits ?: ""
             return if (max != null) {
-                "$min/$max$tempUnits"
+                val safeMax = max.takeIf { it.isNotBlank() } ?: "--"
+                "$safeMin/$safeMax$safeUnits"
             } else {
-                "$min$tempUnits"
+                "$safeMin$safeUnits"
             }
+        }
+
+        internal fun updateAllWidgetsSync(context: Context) {
+            val appWidgetManager = AppWidgetManager.getInstance(context) ?: return
+            val weatherIds = appWidgetManager.getAppWidgetIds(
+                ComponentName(context, WeatherAppWidgetProvider::class.java)
+            )
+            val pebbleIds = appWidgetManager.getAppWidgetIds(
+                ComponentName(context, WeatherPebbleAppWidgetProvider::class.java)
+            )
+            if (weatherIds.isEmpty() && pebbleIds.isEmpty()) return
+
+            OmniJawsClient.get().queryWeather(context)
+            val bitmapCache = mutableMapOf<IconBitmapKey, Bitmap>()
+            updateWidgetsSync(context, appWidgetManager, weatherIds, queryFirst = false, bitmapCache = bitmapCache)
+            WeatherPebbleAppWidgetProvider.updateWidgetsSync(
+                context, appWidgetManager, pebbleIds, queryFirst = false, bitmapCache = bitmapCache
+            )
         }
 
         @JvmStatic
         fun updateAllWidgets(context: Context) {
-            val appWidgetManager = AppWidgetManager.getInstance(context)
-            val thisAppWidgetComponentName =
-                ComponentName(context, WeatherAppWidgetProvider::class.java)
-            val appWidgetIds = appWidgetManager.getAppWidgetIds(thisAppWidgetComponentName)
-            for (appWidgetId in appWidgetIds) {
-                updateWeather(context, appWidgetManager, appWidgetId)
+            val appContext = context.applicationContext
+            runOffMainThread {
+                updateAllWidgetsSync(appContext)
             }
-            WeatherPebbleAppWidgetProvider.updateAllWidgets(context)
         }
 
         @JvmStatic
         fun disableAllWidgets(context: Context) {
-            val appWidgetManager = AppWidgetManager.getInstance(context)
-            val thisAppWidgetComponentName =
-                ComponentName(context, WeatherAppWidgetProvider::class.java)
-            val appWidgetIds = appWidgetManager.getAppWidgetIds(thisAppWidgetComponentName)
-            for (appWidgetId in appWidgetIds) {
-                updateWeather(context, appWidgetManager, appWidgetId)
+            val appContext = context.applicationContext
+            runOffMainThread {
+                updateAllWidgetsSync(appContext)
             }
-            WeatherPebbleAppWidgetProvider.updateAllWidgets(context)
         }
     }
 }

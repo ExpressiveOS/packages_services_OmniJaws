@@ -67,6 +67,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -162,8 +163,8 @@ private fun LocationPickerScreen(
     onLocationSelected: (name: String, lat: Double, lon: Double) -> Unit,
 ) {
     val context = LocalContext.current
-    var query by remember { mutableStateOf("") }
-    var searchStatus by remember { mutableStateOf(LocationSearchStatus.IDLE) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searchStatus by rememberSaveable { mutableStateOf(LocationSearchStatus.IDLE) }
     val results = remember { mutableStateListOf<GeoLocationItem>() }
     val scope = rememberCoroutineScope()
     var searchJob by remember { mutableStateOf<Job?>(null) }
@@ -206,6 +207,13 @@ private fun LocationPickerScreen(
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
+        if (query.isNotBlank() && results.isEmpty() &&
+            (searchStatus == LocationSearchStatus.IDLE ||
+                searchStatus == LocationSearchStatus.SEARCHING ||
+                searchStatus == LocationSearchStatus.RESULTS)
+        ) {
+            triggerSearch(query, immediate = true)
+        }
     }
 
     AxionScaffold(
@@ -239,7 +247,7 @@ private fun LocationPickerScreen(
                         imageVector = Icons.Outlined.Search,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Box(modifier = Modifier.weight(1f)) {
@@ -436,6 +444,7 @@ internal suspend fun searchGeoNamesLocations(
     try {
         val lang = Locale.getDefault().language.replaceFirst("_", "-")
         val url = String.format(
+            Locale.US,
             LocationPickerActivity.URL_PLACES,
             Uri.encode(input.trim()),
             lang,

@@ -51,6 +51,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.android.axion.compose.preferences.PreferenceTokens
 import com.android.axion.compose.theme.withTabularNums
@@ -110,7 +112,9 @@ fun HourlyForecastCard(
             Spacer(modifier = Modifier.height(12.dp))
 
             val scrollState = rememberScrollState()
-            val contentWidth = ITEM_WIDTH * items.size + ITEM_SPACING * (items.size - 1)
+            val fontScale = LocalDensity.current.fontScale
+            val itemWidth = (ITEM_WIDTH.value * fontScale.coerceAtLeast(1f)).dp
+            val contentWidth = itemWidth * items.size + ITEM_SPACING * (items.size - 1)
 
             Column(
                 modifier = Modifier
@@ -128,6 +132,7 @@ fun HourlyForecastCard(
                             hourFormat = hourFormat,
                             nowLabel = nowLabel,
                             currentHourStart = currentHourStart,
+                            itemWidth = itemWidth,
                         )
                     }
                 }
@@ -136,6 +141,7 @@ fun HourlyForecastCard(
                     Spacer(modifier = Modifier.height(8.dp))
                     TemperatureGraph(
                         temps = items.map { it.temperature },
+                        itemWidth = itemWidth,
                         modifier = Modifier
                             .width(contentWidth)
                             .height(48.dp),
@@ -156,6 +162,7 @@ private fun HourlyItem(
     hourFormat: SimpleDateFormat,
     nowLabel: String,
     currentHourStart: Long,
+    itemWidth: Dp,
 ) {
     val timeText = remember(hourly.timestamp, hourFormat, currentHourStart) {
         when {
@@ -174,7 +181,7 @@ private fun HourlyItem(
 
     Column(
         modifier = Modifier
-            .width(ITEM_WIDTH)
+            .width(itemWidth)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -182,6 +189,9 @@ private fun HourlyItem(
             text = tempText,
             style = MaterialTheme.typography.bodyLargeEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
         Spacer(modifier = Modifier.height(4.dp))
         if (icon != null) {
@@ -204,6 +214,8 @@ private fun HourlyItem(
             style = MaterialTheme.typography.labelMedium.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -211,12 +223,13 @@ private fun HourlyItem(
 @Composable
 private fun TemperatureGraph(
     temps: List<Float>,
+    itemWidth: Dp,
     modifier: Modifier = Modifier,
 ) {
     val lineColor = MaterialTheme.colorScheme.primary
     val density = LocalDensity.current
-    val itemWidthPx = with(density) { ITEM_WIDTH.toPx() }
-    val cellStepPx = with(density) { (ITEM_WIDTH + ITEM_SPACING).toPx() }
+    val itemWidthPx = with(density) { itemWidth.toPx() }
+    val cellStepPx = with(density) { (itemWidth + ITEM_SPACING).toPx() }
 
     Box(
         modifier = modifier.drawWithCache {

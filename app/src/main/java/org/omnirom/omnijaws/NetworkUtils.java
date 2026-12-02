@@ -19,49 +19,112 @@ package org.omnirom.omnijaws;
 
 import android.util.Log;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-
-import javax.net.ssl.HttpsURLConnection;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 public class NetworkUtils {
     private static final boolean DEBUG = false;
     private static final String TAG = "WeatherService::NetworkUtils";
 
-    private static final int HTTP_READ_TIMEOUT = 60000;
-    private static final int HTTP_CONNECTION_TIMEOUT = 60000;
+    private static final int HTTP_READ_TIMEOUT = 15000;
+    private static final int HTTP_CONNECTION_TIMEOUT = 15000;
+    private static final int IO_BUFFER_SIZE = 8192;
+    private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024; // 2 MiB
+
+    private static final ConcurrentHashMap<Thread, HttpURLConnection> sActiveConnections =
+            new ConcurrentHashMap<>();
+
+    private static final ExecutorService sAbortExecutor = new ThreadPoolExecutor(
+            0, 2, 5L, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), r -> {
+                Thread t = new Thread(r, "OmniJaws-NetAbort");
+                t.setDaemon(true);
+                return t;
+            });
+
+    public static void abortConnectionsForThread(Thread thread) {
+        if (thread == null) {
+            return;
+        }
+        final HttpURLConnection conn = sActiveConnections.remove(thread);
+        if (conn != null) {
+            sAbortExecutor.execute(() -> safeDisconnect(conn));
+        }
+    }
+
+    private static void safeDisconnect(HttpURLConnection conn) {
+        if (conn == null) {
+            return;
+        }
+        try {
+            InputStream err = conn.getErrorStream();
+            if (err != null) {
+                err.close();
+            }
+        } catch (IOException ignored) {
+        }
+        try {
+            conn.disconnect();
+        } catch (Exception ignored) {
+        }
+    }
 
     public static HttpURLConnection setupHttpRequest(String urlStr) {
-        URL url;
+        final Thread currentThread = Thread.currentThread();
+        if (currentThread.isInterrupted()) {
+            return null;
+        }
         HttpURLConnection urlConnection = null;
         try {
-            url = new URL(urlStr);
+            URL url = new URL(urlStr);
             urlConnection = (HttpURLConnection) url.openConnection();
             urlConnection.setConnectTimeout(HTTP_CONNECTION_TIMEOUT);
             urlConnection.setReadTimeout(HTTP_READ_TIMEOUT);
             urlConnection.setRequestMethod("GET");
             urlConnection.setDoInput(true);
             urlConnection.addRequestProperty("User-Agent", "OmniJawsApp/1.0");
+            sActiveConnections.put(currentThread, urlConnection);
+            if (currentThread.isInterrupted()) {
+                sActiveConnections.remove(currentThread, urlConnection);
+                safeDisconnect(urlConnection);
+                return null;
+            }
             urlConnection.connect();
             int code = urlConnection.getResponseCode();
             if (code != HttpURLConnection.HTTP_OK) {
                 Log.w(TAG, "response:" + code);
+                sActiveConnections.remove(currentThread, urlConnection);
+                safeDisconnect(urlConnection);
                 return null;
             }
             return urlConnection;
         } catch (Exception e) {
-            Log.e(TAG, "Failed to connect to server", e);
+            if (!currentThread.isInterrupted()) {
+                Log.e(TAG, "Failed to connect to server", e);
+            }
+            if (urlConnection != null) {
+                sActiveConnections.remove(currentThread, urlConnection);
+                safeDisconnect(urlConnection);
+            }
             return null;
         }
     }
 
     public static String downloadUrlMemoryAsString(String url) {
         if (DEBUG) Log.d(TAG, "download: " + url);
+        final Thread currentThread = Thread.currentThread();
+        if (currentThread.isInterrupted()) {
+            return null;
+        }
 
         HttpURLConnection urlConnection = null;
         try {
@@ -70,29 +133,36 @@ public class NetworkUtils {
                 return null;
             }
 
-            InputStream is = urlConnection.getInputStream();
-            ByteArrayOutputStream byteArray = new ByteArrayOutputStream();
-            int byteInt;
+            try (InputStream is = new BufferedInputStream(
+                    urlConnection.getInputStream(), IO_BUFFER_SIZE);
+                 ByteArrayOutputStream byteArray = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[IO_BUFFER_SIZE];
+                int bytesRead;
+                int totalBytes = 0;
 
-            while ((byteInt = is.read()) >= 0) {
-                byteArray.write(byteInt);
+                while ((bytesRead = is.read(buffer)) != -1) {
+                    if (currentThread.isInterrupted()) {
+                        return null;
+                    }
+                    totalBytes += bytesRead;
+                    if (totalBytes > MAX_RESPONSE_BYTES) {
+                        Log.w(TAG, "Response exceeded max size (" + MAX_RESPONSE_BYTES + " bytes)");
+                        return null;
+                    }
+                    byteArray.write(buffer, 0, bytesRead);
+                }
+
+                return new String(byteArray.toByteArray(), StandardCharsets.UTF_8);
             }
-
-            byte[] bytes = byteArray.toByteArray();
-            if (bytes == null) {
-                return null;
-            }
-            String responseBody = new String(bytes, StandardCharsets.UTF_8);
-
-            return responseBody;
         } catch (Exception e) {
-            // Download failed for any number of reasons, timeouts, connection
-            // drops, etc. Just log it in debugging mode.
-            Log.e(TAG, "", e);
+            if (!currentThread.isInterrupted()) {
+                Log.e(TAG, "Download failed", e);
+            }
             return null;
         } finally {
             if (urlConnection != null) {
-                urlConnection.disconnect();
+                sActiveConnections.remove(currentThread, urlConnection);
+                safeDisconnect(urlConnection);
             }
         }
     }

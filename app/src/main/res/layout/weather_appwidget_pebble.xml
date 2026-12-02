@@ -33,7 +33,7 @@
             android:gravity="center"
             android:includeFontPadding="false"
             android:singleLine="true"
-            android:textColor="?attr/colorPrimaryContainer"
+            android:textColor="?attr/colorOnSecondaryContainer"
             android:textSize="@dimen/weather_pebble_temp_size"
             tools:text="21°" />
 
@@ -56,7 +56,7 @@
             android:gravity="center"
             android:paddingStart="@dimen/weather_pebble_icon_margin"
             android:paddingEnd="@dimen/weather_pebble_icon_margin"
-            android:textColor="?attr/colorPrimaryContainer"
+            android:textColor="?attr/colorOnSecondaryContainer"
             android:textSize="14sp"
             android:visibility="gone" />
 

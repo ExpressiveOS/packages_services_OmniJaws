@@ -100,6 +100,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -439,6 +440,40 @@ private fun LiveWeatherHeroPreviewCard(
         if (cond != null) "$cond, $refreshActionLabel" else refreshActionLabel
     }
 
+    val stackAction = LocalDensity.current.fontScale >= 1.4f
+
+    val updateButton: @Composable (Modifier) -> Unit = { btnModifier ->
+        ExpressiveMorphButton(
+            onClick = onForceUpdate,
+            enabled = !isUpdating,
+            selected = false,
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            modifier = btnModifier,
+            leadingIcon = {
+                if (isUpdating) {
+                    ExpressiveWavyCircularProgress(
+                        size = 18.dp,
+                        strokeWidth = 2.5.dp,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            },
+        ) {
+            Text(
+                text = stringResource(R.string.omnijaws_update_title),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -460,7 +495,7 @@ private fun LiveWeatherHeroPreviewCard(
                 onClick = onForceUpdate,
                 role = Role.Button,
                 modifier = Modifier
-                    .size(72.dp)
+                    .size(if (stackAction) 64.dp else 72.dp)
                     .semantics(mergeDescendants = true) {
                         contentDescription = refreshDescription
                     },
@@ -493,9 +528,14 @@ private fun LiveWeatherHeroPreviewCard(
                 if (weather != null) {
                     Text(
                         text = "${weather.temp ?: "--"}${weather.tempUnits ?: ""}",
-                        style = MaterialTheme.typography.displaySmallEmphasized.withTabularNums(),
+                        style = (if (stackAction) {
+                            MaterialTheme.typography.headlineLargeEmphasized
+                        } else {
+                            MaterialTheme.typography.displaySmallEmphasized
+                        }).withTabularNums(),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = listOfNotNull(
@@ -504,7 +544,7 @@ private fun LiveWeatherHeroPreviewCard(
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = if (stackAction) 2 else 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 } else {
@@ -515,43 +555,27 @@ private fun LiveWeatherHeroPreviewCard(
                         ),
                         style = MaterialTheme.typography.titleLargeEmphasized,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = providerLabel(providerId),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
 
-            ExpressiveMorphButton(
-                onClick = onForceUpdate,
-                enabled = !isUpdating,
-                selected = false,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                leadingIcon = {
-                    if (isUpdating) {
-                        ExpressiveWavyCircularProgress(
-                            size = 18.dp,
-                            strokeWidth = 2.5.dp,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                },
-            ) {
-                Text(
-                    text = stringResource(R.string.omnijaws_update_title),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (!stackAction) {
+                updateButton(Modifier)
             }
+        }
+
+        if (stackAction) {
+            Spacer(modifier = Modifier.height(12.dp))
+            updateButton(Modifier.fillMaxWidth())
         }
 
         if (weather != null) {
@@ -624,6 +648,7 @@ internal fun WeatherMetricChip(
             style = EmphasizedTabularStyle(MaterialTheme.typography.labelMediumEmphasized),
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -712,8 +737,8 @@ private fun CustomLocationPickerDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    var query by remember { mutableStateOf(currentLocationName) }
-    var searchStatus by remember { mutableStateOf(LocationSearchStatus.IDLE) }
+    var query by rememberSaveable { mutableStateOf(currentLocationName) }
+    var searchStatus by rememberSaveable { mutableStateOf(LocationSearchStatus.IDLE) }
     val results = remember { mutableStateListOf<GeoLocationItem>() }
     val scope = rememberCoroutineScope()
     var searchJob by remember { mutableStateOf<Job?>(null) }
@@ -756,8 +781,12 @@ private fun CustomLocationPickerDialog(
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
-        if (currentLocationName.isNotBlank()) {
-            triggerSearch(currentLocationName, immediate = true)
+        if (query.isNotBlank() && results.isEmpty() &&
+            (searchStatus == LocationSearchStatus.IDLE ||
+                searchStatus == LocationSearchStatus.SEARCHING ||
+                searchStatus == LocationSearchStatus.RESULTS)
+        ) {
+            triggerSearch(query, immediate = true)
         }
     }
 
@@ -815,7 +844,7 @@ private fun CustomLocationPickerDialog(
                             imageVector = Icons.Outlined.Search,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(24.dp),
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Box(modifier = Modifier.weight(1f)) {
@@ -1061,8 +1090,8 @@ private fun EditTextPreference(
     emptyText: String,
     onValueChange: (String) -> Unit,
 ) {
-    var showDialog by remember { mutableStateOf(false) }
-    var textValue by remember(value) { mutableStateOf(value) }
+    var showDialog by rememberSaveable { mutableStateOf(false) }
+    var textValue by rememberSaveable(value) { mutableStateOf(value) }
 
     ClickablePreference(
         title = title,

@@ -295,9 +295,16 @@ public class WeatherContentProvider extends ContentProvider {
 
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
+        if (values == null) {
+            return 0;
+        }
         final int projectionType = sUriMatcher.match(uri);
         if (projectionType == URI_TYPE_CONTROL) {
-            if (values.containsKey(COLUMN_FORCE_REFRESH) && values.getAsBoolean(COLUMN_FORCE_REFRESH)) {
+            if (Boolean.TRUE.equals(values.getAsBoolean(COLUMN_FORCE_REFRESH))) {
+                if (!Config.isEnabled(mContext)) {
+                    if (DEBUG) Log.i(TAG, "update ignored: service disabled");
+                    return 0;
+                }
                 if (DEBUG) Log.i(TAG, "update: " + uri.toString() + " " + values);
                 WeatherUpdateService.scheduleUpdateNow(mContext);
             }

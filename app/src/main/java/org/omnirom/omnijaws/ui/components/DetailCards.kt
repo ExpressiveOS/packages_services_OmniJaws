@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package org.omnirom.omnijaws.ui.components
 
@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,7 +51,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -60,14 +66,21 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.android.axion.compose.preferences.PreferenceTokens
 import com.android.axion.compose.theme.withTabularNums
 import com.android.internal.util.android.OmniJawsClient
+import com.google.android.material.color.MaterialColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -76,10 +89,14 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 import org.omnirom.omnijaws.R
 
 @Composable
 private fun isDarkSurfaceTheme(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+
+private fun Color.harmonizedWith(primaryArgb: Int): Color =
+    Color(MaterialColors.harmonize(this.toArgb(), primaryArgb))
 
 @Composable
 fun DetailCardsGrid(weather: OmniJawsClient.WeatherInfo) {
@@ -126,22 +143,29 @@ fun DetailCardsGrid(weather: OmniJawsClient.WeatherInfo) {
 
     if (cards.isEmpty()) return
 
+    val singleColumn = LocalDensity.current.fontScale >= 1.5f
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        cards.chunked(2).forEach { pair ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                pair.forEach { card ->
-                    card(Modifier.weight(1f).fillMaxHeight())
-                }
-                if (pair.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
+        if (singleColumn) {
+            cards.forEach { card ->
+                card(Modifier.fillMaxWidth())
+            }
+        } else {
+            cards.chunked(2).forEach { pair ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    pair.forEach { card ->
+                        card(Modifier.weight(1f).fillMaxHeight())
+                    }
+                    if (pair.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -184,7 +208,8 @@ private fun DetailCard(
                     text = title,
                     style = MaterialTheme.typography.labelMediumEmphasized,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
@@ -215,7 +240,8 @@ private fun FeelsLikeCard(
             text = "${feelsLike.roundToInt()}$tempUnits",
             style = MaterialTheme.typography.headlineLargeEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         if (actual != null) {
             val delta = (feelsLike - actual).roundToInt()
@@ -230,6 +256,7 @@ private fun FeelsLikeCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        Spacer(modifier = Modifier.height(10.dp))
         Spacer(modifier = Modifier.weight(1f))
         FeelsLikeBar(
             feelsFraction = frac(feelsLike),
@@ -246,22 +273,24 @@ private fun FeelsLikeBar(
     modifier: Modifier
 ) {
     val darkTheme = isDarkSurfaceTheme()
-    val gradient = remember(darkTheme) {
-        if (darkTheme) {
+    val primaryArgb = MaterialTheme.colorScheme.primary.toArgb()
+    val gradient = remember(darkTheme, primaryArgb) {
+        val base = if (darkTheme) {
             listOf(
-                Color(0xFF64B5F6), // cold (> 8:1 on dark/black)
-                Color(0xFF81C784), // mild (> 9:1)
-                Color(0xFFFFB74D), // warm (> 10:1)
-                Color(0xFFEF5350), // hot (> 5:1)
+                Color(0xFF64B5F6),
+                Color(0xFF81C784),
+                Color(0xFFFFB74D),
+                Color(0xFFEF5350),
             )
         } else {
             listOf(
-                Color(0xFF1976D2), // cold (> 4.5:1 on light)
-                Color(0xFF2E7D32), // mild (> 5:1)
-                Color(0xFFE65100), // warm (> 3.9:1)
-                Color(0xFFC62828), // hot (> 5.5:1)
+                Color(0xFF1565C0),
+                Color(0xFF2E7D32),
+                Color(0xFFD84315),
+                Color(0xFFC62828),
             )
         }
+        base.map { it.harmonizedWith(primaryArgb) }
     }
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
     val markerColor = MaterialTheme.colorScheme.onSurface
@@ -333,13 +362,16 @@ private fun UvIndexCard(uvi: Float, modifier: Modifier) {
         Text(
             text = "${uvi.roundToInt()}",
             style = MaterialTheme.typography.headlineLargeEmphasized.withTabularNums(),
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = stringResource(levelRes),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(modifier = Modifier.height(10.dp))
         Spacer(modifier = Modifier.weight(1f))
         UvBar(uvi = uvi, modifier = Modifier.fillMaxWidth().height(6.dp))
     }
@@ -483,12 +515,14 @@ private fun HumidityCard(humidity: String?, modifier: Modifier) {
         text.filter { it.isDigit() }.toIntOrNull()
     }
     val darkTheme = isDarkSurfaceTheme()
-    val humidityGradient = remember(darkTheme) {
-        if (darkTheme) {
+    val primaryArgb = MaterialTheme.colorScheme.primary.toArgb()
+    val humidityGradient = remember(darkTheme, primaryArgb) {
+        val base = if (darkTheme) {
             listOf(Color(0xFF81D4FA), Color(0xFF29B6F6))
         } else {
-            listOf(Color(0xFF0288D1), Color(0xFF01579B))
+            listOf(Color(0xFF0277BD), Color(0xFF01579B))
         }
+        base.map { it.harmonizedWith(primaryArgb) }
     }
 
     DetailCard(
@@ -500,9 +534,11 @@ private fun HumidityCard(humidity: String?, modifier: Modifier) {
             text = text,
             style = MaterialTheme.typography.headlineLargeEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         if (percent != null) {
+            Spacer(modifier = Modifier.height(10.dp))
             Spacer(modifier = Modifier.weight(1f))
             ProgressBar(
                 fraction = percent / 100f,
@@ -530,13 +566,15 @@ private fun WindCard(
             text = "${speed ?: ""} $windUnits".trim(),
             style = MaterialTheme.typography.headlineSmallEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = direction,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(modifier = Modifier.height(10.dp))
         Spacer(modifier = Modifier.weight(1f))
         WindCompass(
             degrees = windDeg,
@@ -625,13 +663,16 @@ private fun PressureCard(pressure: Float, modifier: Modifier) {
         Text(
             text = "${pressure.roundToInt()}",
             style = MaterialTheme.typography.headlineLargeEmphasized.withTabularNums(),
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = "${stringResource(R.string.omnijaws_unit_hpa)} · ${stringResource(levelRes)}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(modifier = Modifier.height(10.dp))
         Spacer(modifier = Modifier.weight(1f))
         ScaleBar(
             fraction = fraction,
@@ -661,11 +702,20 @@ private fun VisibilityCard(visibility: Float, isMetric: Boolean, modifier: Modif
     )
     val darkTheme = isDarkSurfaceTheme()
     val outline = MaterialTheme.colorScheme.outline
-    val gradient = remember(darkTheme, outline) {
+    val primaryArgb = MaterialTheme.colorScheme.primary.toArgb()
+    val gradient = remember(darkTheme, outline, primaryArgb) {
         if (darkTheme) {
-            listOf(outline, Color(0xFF90A4AE), Color(0xFF4FC3F7))
+            listOf(
+                outline,
+                Color(0xFF90A4AE).harmonizedWith(primaryArgb),
+                Color(0xFF4FC3F7).harmonizedWith(primaryArgb),
+            )
         } else {
-            listOf(outline, Color(0xFF546E7A), Color(0xFF0277BD))
+            listOf(
+                outline,
+                Color(0xFF546E7A).harmonizedWith(primaryArgb),
+                Color(0xFF0277BD).harmonizedWith(primaryArgb),
+            )
         }
     }
 
@@ -678,13 +728,15 @@ private fun VisibilityCard(visibility: Float, isMetric: Boolean, modifier: Modif
             text = String.format(Locale.getDefault(), "%.1f", visibility),
             style = MaterialTheme.typography.headlineLargeEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = "$unit · ${stringResource(levelRes)}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(modifier = Modifier.height(10.dp))
         Spacer(modifier = Modifier.weight(1f))
         ScaleBar(
             fraction = fraction,
@@ -721,6 +773,7 @@ private fun SunriseSunsetCard(sunrise: Long, sunset: Long, modifier: Modifier) {
             style = MaterialTheme.typography.bodyMedium.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(modifier = Modifier.height(10.dp))
         Spacer(modifier = Modifier.weight(1f))
         SunArc(
             sunrise = sunrise,
@@ -730,19 +783,24 @@ private fun SunriseSunsetCard(sunrise: Long, sunset: Long, modifier: Modifier) {
                 .height(48.dp)
         )
         Spacer(modifier = Modifier.height(4.dp))
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = sunriseTime,
                 style = MaterialTheme.typography.labelSmall.withTabularNums(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = sunsetTime,
                 style = MaterialTheme.typography.labelSmall.withTabularNums(),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -756,17 +814,28 @@ private fun SunArc(sunrise: Long, sunset: Long, modifier: Modifier) {
     val nightSunColor = MaterialTheme.colorScheme.onSurfaceVariant
     val darkTheme = isDarkSurfaceTheme()
 
-    val now = remember(sunrise, sunset) { System.currentTimeMillis() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(lifecycleOwner, sunrise, sunset) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(60_000L)
+            }
+        }
+    }
     val dayLength = (sunset - sunrise).coerceAtLeast(1L)
     val isDay = now in sunrise..sunset
     val progress = ((now - sunrise).toFloat() / dayLength).coerceIn(0f, 1f)
 
-    val skyGradient = remember(darkTheme) {
-        if (darkTheme) {
+    val primaryArgb = MaterialTheme.colorScheme.primary.toArgb()
+    val skyGradient = remember(darkTheme, primaryArgb) {
+        val base = if (darkTheme) {
             listOf(Color(0xFFFFB74D), Color(0xFFFFD54F), Color(0xFFFF8A65))
         } else {
-            listOf(Color(0xFFF57C00), Color(0xFFF9A825), Color(0xFFE64A19))
+            listOf(Color(0xFFD84315), Color(0xFFB26A00), Color(0xFFBF360C))
         }
+        base.map { it.harmonizedWith(primaryArgb) }
     }
 
     Box(
@@ -871,12 +940,14 @@ private fun DewPointCard(dewPoint: Float, tempUnits: String, modifier: Modifier)
         else ((dewPoint - 0f) / 26f).coerceIn(0f, 1f)                 // 0..26 C
     }
     val darkTheme = isDarkSurfaceTheme()
-    val gradient = remember(darkTheme) {
-        if (darkTheme) {
+    val primaryArgb = MaterialTheme.colorScheme.primary.toArgb()
+    val gradient = remember(darkTheme, primaryArgb) {
+        val base = if (darkTheme) {
             listOf(Color(0xFFFFB74D), Color(0xFF81C784), Color(0xFF4FC3F7))
         } else {
-            listOf(Color(0xFFEF6C00), Color(0xFF2E7D32), Color(0xFF0277BD))
+            listOf(Color(0xFFD84315), Color(0xFF2E7D32), Color(0xFF0277BD))
         }
+        base.map { it.harmonizedWith(primaryArgb) }
     }
 
     DetailCard(
@@ -888,13 +959,15 @@ private fun DewPointCard(dewPoint: Float, tempUnits: String, modifier: Modifier)
             text = "${dewPoint.roundToInt()}$tempUnits",
             style = MaterialTheme.typography.headlineLargeEmphasized.withTabularNums(),
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = stringResource(levelRes),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Spacer(modifier = Modifier.height(10.dp))
         Spacer(modifier = Modifier.weight(1f))
         ScaleBar(
             fraction = fraction,

@@ -96,9 +96,13 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                     WeatherUpdateService.isCachedDataForOtherSource(context)
                 )
             }
-            val apiKeyMissing = withContext(Dispatchers.IO) { isApiKeyMissing() }
-            val iconPack = Config.getIconPack(context) ?: ""
-            val iconTheme = Config.getIconTheme(context)
+            val (apiKeyMissing, iconPack, iconTheme) = withContext(Dispatchers.IO) {
+                Triple(
+                    isApiKeyMissing(),
+                    Config.getIconPack(context) ?: "",
+                    Config.getIconTheme(context)
+                )
+            }
 
             val wrongSource = info != null && otherSource
             val usableInfo = if (wrongSource) null else info
@@ -169,20 +173,22 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     fun onWeatherError(errorReason: Int) {
         refreshTimeoutJob?.cancel()
         refreshBaselineTimestamp = null
-        val issue = resolveLocationIssue()
-        _uiState.update { current ->
-            val hasCachedWeather = current.weatherInfo != null
-            current.copy(
-                error = errorReason,
-                refreshError = if (hasCachedWeather) errorReason else null,
-                refreshErrorNonce = if (hasCachedWeather) {
-                    current.refreshErrorNonce + 1L
-                } else {
-                    current.refreshErrorNonce
-                },
-                isLoading = false,
-                locationIssue = issue
-            )
+        viewModelScope.launch {
+            val issue = withContext(Dispatchers.IO) { resolveLocationIssue() }
+            _uiState.update { current ->
+                val hasCachedWeather = current.weatherInfo != null
+                current.copy(
+                    error = errorReason,
+                    refreshError = if (hasCachedWeather) errorReason else null,
+                    refreshErrorNonce = if (hasCachedWeather) {
+                        current.refreshErrorNonce + 1L
+                    } else {
+                        current.refreshErrorNonce
+                    },
+                    isLoading = false,
+                    locationIssue = issue
+                )
+            }
         }
     }
 
@@ -191,19 +197,21 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun syncWithLocationState() {
-        val state = _uiState.value
-        val issue = resolveLocationIssue()
-        val recovered = issue == LocationIssue.NONE &&
-            state.locationIssue != LocationIssue.NONE &&
-            state.weatherInfo == null &&
-            state.error == OmniJawsClient.EXTRA_ERROR_LOCATION &&
-            !isRefreshPending
+        viewModelScope.launch {
+            val issue = withContext(Dispatchers.IO) { resolveLocationIssue() }
+            val state = _uiState.value
+            val recovered = issue == LocationIssue.NONE &&
+                state.locationIssue != LocationIssue.NONE &&
+                state.weatherInfo == null &&
+                state.error == OmniJawsClient.EXTRA_ERROR_LOCATION &&
+                !isRefreshPending
 
-        if (recovered) {
-            _uiState.update { it.copy(locationIssue = issue) }
-            forceRefresh()
-        } else {
-            queryWeather(endRefresh = false)
+            if (recovered) {
+                _uiState.update { it.copy(locationIssue = issue) }
+                forceRefresh()
+            } else {
+                queryWeather(endRefresh = false)
+            }
         }
     }
 
